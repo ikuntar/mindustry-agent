@@ -504,6 +504,9 @@ parameters: {
   API 同时返回两者，避免把 UI 数字当成运行时速度。
 - `plans` 对 `UnitFactory`/`UnitAssembler` 是生产方案；`upgrades` 对
   `Reconstructor` 是升级对。
+- `weapons[].range` 是武器原始射程；`get_unit.entity.rangeTiles` / `UnitType.range`
+  是 `UnitType.maxRange`，游戏会从武器射程减去 4 world px（0.5 tile）的射程余量。
+  例如 alpha 的武器 `18.75`、实体 `18.25`，不是单位换算错误。
 
 单位：
 

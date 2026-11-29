@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.4.8
+
+- `get_tile`/`build`/`build_plan` 的 `placeReason` 增加 `placeDetail`（方块/液体/矿硬度/tier）。
+- 文档说明 `weapons[].range` 与 `rangeTiles` 的 0.5 tile 差异来源。
+
 ## 0.4.7
 
 - `build_plan` 有成功子项时返回 plan 级 `opId`/`planOpId`，轮询可得到全部 placement 的最终结果。

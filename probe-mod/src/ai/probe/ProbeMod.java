@@ -153,7 +153,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.4.7";
+    private static final String VERSION = "0.4.8";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -771,6 +771,36 @@ public class ProbeMod extends Mod {
             return "enemy_core_build_radius";
         }
         return "invalid_placement";
+    }
+
+    private Jval placementDetail(Tile tile, Block block, Team team) {
+        Jval detail = Jval.newObject();
+        if (tile == null) {
+            return detail.put("outOfBounds", true);
+        }
+        if (tile.floor() != null && tile.floor().liquidDrop != null) {
+            detail.put("liquid", tile.floor().liquidDrop.name);
+        }
+        if (tile.build != null) {
+            detail.put("block", tile.build.block.name)
+                    .put("team", tile.build.team.id)
+                    .put("buildingId", tile.build.id);
+        } else if (tile.block() != null && !"air".equals(tile.block().name)) {
+            detail.put("block", tile.block().name)
+                    .put("solid", tile.block().solid);
+        }
+        if (block instanceof Drill drill) {
+            Item drop = tile.drop();
+            if (drop != null) {
+                detail.put("ore", drop.name)
+                        .put("requiredTier", drop.hardness)
+                        .put("drillTier", drill.tier);
+            }
+        }
+        if (team != null && Vars.state.teams.anyEnemyCoresWithinBuildRadius(team, tile.worldx(), tile.worldy())) {
+            detail.put("enemyCoreBuildRadius", true);
+        }
+        return detail;
     }
 
     private Jval beltWarnings(int x, int y, String blockName, int requestedRotation) {
@@ -1828,8 +1858,10 @@ public class ProbeMod extends Mod {
                 }
                 int rotation = request.getInt("rotation", 0);
                 boolean canPlace = Build.validPlace(placement, assistant != null ? assistant.team : tile.team(), x, y, rotation);
+                String preflightReason = canPlace ? "" : placementReason(tile, placement, assistant != null ? assistant.team : tile.team());
                 data.put("canPlace", canPlace)
-                        .put("placeReason", canPlace ? "" : placementReason(tile, placement, assistant != null ? assistant.team : tile.team()));
+                        .put("placeReason", preflightReason);
+                if (!canPlace) data.put("placeDetail", placementDetail(tile, placement, assistant != null ? assistant.team : tile.team()));
             }
             if (tile.build != null) {
                 data.put("health", tile.build.health);
@@ -3637,7 +3669,8 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 String placeReason = targetTile == null ? "out_of_bounds" : placementReason(targetTile, block, team);
-                replyError(command, "invalid_placement", "Build.validPlace returned false", placeReason);
+                replyError(command, "invalid_placement", "Build.validPlace returned false", placeReason,
+                        targetTile == null ? null : placementDetail(targetTile, block, team));
                 return;
             }
             if (Math.hypot(x * 8f + 4f - assistant.x, y * 8f + 4f - assistant.y) > assistant.type.buildRange) {
@@ -5188,8 +5221,13 @@ public class ProbeMod extends Mod {
     }
 
     private void replyError(Command command, String code, String message, String placeReason) {
+        replyError(command, code, message, placeReason, null);
+    }
+
+    private void replyError(Command command, String code, String message, String placeReason, Jval placeDetail) {
         Jval error = Jval.newObject().put("code", code).put("message", message);
         if (placeReason != null) error.put("placeReason", placeReason);
+        if (placeDetail != null) error.put("placeDetail", placeDetail);
         command.send(Jval.newObject()
                 .put("id", command.request.getInt("id", 0))
                 .put("ok", false)
