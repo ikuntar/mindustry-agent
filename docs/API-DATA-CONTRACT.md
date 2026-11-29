@@ -625,6 +625,17 @@ clear_queue {mode:"all"|"build"|"deconstruct", removePartial:false}
 
 `build`/`build_plan` 入队时不因缺少资源直接失败；资源不足会让队列条目/动作进入 `blockedReason:"insufficient_resources"`，保留施工进度，资源补上后继续。不要用库存差判断建造是否已扣费；看 `costCharged`/队列状态。
 
+### 流量读数
+
+`get_flow {target:"team"|"core", window:1..60}` 返回按物品的滚动窗口：
+
+```text
+{target, windowSeconds, samples, source:"team-item-delta", reliable,
+ items:{copper:{in,out,net},...}, saturated:[...]}
+```
+
+这是通过每个 tick 采样 team `ItemModule` 变化得到的 `in/out/net`，不是逐建筑精确传输审计，也不替代 `get_tile.building.lastDrillSpeedPerSecond`。`saturated` 表示该物品已达到核心总容量；满仓时 net 可能为 0，但钻头瞬时产出仍应看 `lastDrillSpeedPerSecond` 或 `get_flow` 的 in 计数。
+
 `get_tile`/`query_area` 的 `blockType:"construction"` 表示该 tile 是施工中的 `ConstructBlock`；此时 `block` 是 `build1`/`build2`，`targetBlock` 才是玩家想建的方块，`constructionProgress`/`constructing`/`deconstructing` 表示状态。资源不足时队列/动作保持 `blocked`，不应把 `ConstructBlock` 当作已建好或直接 failed。
 
 `deconstruct` 接受 `targets[]` 或 `area:{x,y,w,h}`（tile）；area 只选择 `Build.validBreak` 允许的建筑/道具，逐格不可拆项进 `skipped[]`，多格建筑会归并到 origin。`data` 是 `{targets[], skipped[], requested, areaSelection}`；`targets` 中的
@@ -705,7 +716,7 @@ HTTP 层：
 - `get_tile`/`get_area` 对未发现 tile 返回 `discovered:false, hidden:true`；
   对已发现但当前不可见的 tile 返回地形/矿，但 `block:"hidden", team:-1`，不返回建筑库存/config。
 - `query_area`、`get_context.threats`、`get_unit` 过滤当前不可见的敌方单位/建筑。
-- `get_map_manifest` 的地图快照在迷雾下只写入已发现的地形，未发现/不可见的 block/team/solid 为 0；
+- `get_map_manifest` 的地图快照在迷雾下只写入已发现的地形，未发现/不可见的 block/team/solid 为 0；raw-v2 用 `format=raw-v2` 请求，分层为 floor/overlay/block/team/flags/construction_target_id（flags 含 discovered）；
   manifest 带 `fog` 和 `visibility:"assistant-team"`。
 - `manifest.schema.blocks` 是 `{blockName: blockId}` 映射，和 `items`/`dropIds` 一样用于解码
   `block_id`；`/content?type=blocks` 的每项也有同一个 `id`。不要用数组下标推断 block id。

@@ -39,7 +39,7 @@
       +---------- DatasetRef / revision ----------+
 ```
 
-- MCP 控制面：Node MCP 当前 27 个工具；mod session API 当前 39 个工具。新增/调整读工具返回 `ref`。
+- MCP 控制面：Node MCP 当前 27 个工具；mod session API 当前 40 个工具。新增/调整读工具返回 `ref`。
 - 数据面：只读 HTTP(S)，可和 MCP gateway 同进程，也可独立部署。
 - 快照写入：游戏侧在 tick/地图变化窗口生成 revision；客户端永远不写。
 - UI 可以直接使用同一数据面，不经过 MCP，也不经过 LLM。
@@ -262,7 +262,8 @@ print({
 - HTTP GET/HEAD + token；`/data/manifest/current`、`/data/map/{rev}`、`/data/map/{rev}/chunk/{cx}/{cy}`、`/data/events/{rev}`、`/data/events/{rev}/page/{cursor}`。
 - 地图支持单段 `Range`（206/416），chunk 大小 32；事件支持 cursor 分页，响应头 `X-Next-Cursor`/`X-Has-More`，暂未实现 Range。
 - 数据 token 有 TTL；discovery 发布 `dataTokenExpires`，过期返回 410。
-- 当前 probe 格式为 **raw-v1**（`MND1` 头 + int16 层），不是最终 npz/zarr；事件为 NDJSON，不是最终 Parquet。
+- 当前 probe 同时提供 **raw-v1**（`MND1` 头 + 4 个 int16 层）和 **raw-v2**（`MND2` 头 + 6 个 int16 层）；raw-v1 保留兼容，raw-v2 推荐用于离线规划。请求 `/data/map/latest?format=raw-v2`，manifest 也带 `format=raw-v2`。
+- raw-v2 层：`floor_id`、`overlay_id`、`block_id`、`team`、`flags`、`construction_target_id`；flags 为 `solid/passable/synthetic/breakable/construction/discovered`。施工中的 `block_id` 是 `build1`/`build2`，目标方块在 `construction_target_id`。
 - `drop_id` 编码：0 表示无矿；有矿为 `item.id + 1`（copper=1），manifest 的 `schema.items` / `schema.dropIds` 给出映射。
 - discovery/manifest 返回 `dataBaseUrl`/`dataToken`/ref。
 - 本地 dev 仍可用 `file://`，但标记为 dev-only。

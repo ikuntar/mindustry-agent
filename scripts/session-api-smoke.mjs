@@ -87,7 +87,7 @@ const expectedTools = [
   "deconstruct", "repair", "set_stance", "release", "follow", "research",
   "get_action_result", "cancel", "stop", "possess", "respawn", "pause", "resume", "command_units",
   "get_config_schema", "get_tech_tree", "control_building", "release_building", "boost", "pickup_payload", "drop_payload",
-  "get_queue", "pause_queue", "resume_queue", "clear_queue",
+  "get_queue", "get_flow", "pause_queue", "resume_queue", "clear_queue",
 ];
 const queue = await call("/actions", {
   method: "POST",
@@ -96,6 +96,13 @@ const queue = await call("/actions", {
 });
 console.log("queue", queue.status, queue.body?.paused, Array.isArray(queue.body?.build));
 if (queue.status !== 200 || typeof queue.body?.paused !== "boolean" || !Array.isArray(queue.body?.build)) process.exit(1);
+const flow = await call("/actions", {
+  method: "POST",
+  headers: auth,
+  body: JSON.stringify({ kind: "get_flow", target: "team", window: 5 }),
+});
+console.log("flow", flow.status, flow.body?.source, typeof flow.body?.items);
+if (flow.status !== 200 || !flow.body?.items || typeof flow.body.items !== "object") process.exit(1);
 const toolNames = new Set((tools.body.tools ?? []).map((tool) => tool.name));
 const missingTools = expectedTools.filter((name) => !toolNames.has(name));
 console.log("tools", tools.status, tools.body.tools?.length, "missing", missingTools.join(",") || "none");
@@ -384,7 +391,7 @@ console.log("data token rotation", oldData.status, freshData.status);
 if (context.status !== 200 || action.status !== 200 || result.status !== 200 || guide.status !== 200) {
   process.exit(1);
 }
-if (tools.status !== 200 || tools.body.tools?.length !== 39) process.exit(1);
+if (tools.status !== 200 || tools.body.tools?.length !== 40) process.exit(1);
 if (forbidden.status !== 403 || plan.status !== 400 || !String(plan.body.message ?? "").includes("no placements")) process.exit(1);
 if (map.status !== 200 || range.status !== 206 || rangeBytes.length !== 16) process.exit(1);
 if (conditionalMap.status !== 304) process.exit(1);

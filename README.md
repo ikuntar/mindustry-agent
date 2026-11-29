@@ -8,7 +8,7 @@ The assistant is a normal in-game body: it can be possessed, respawn from cores,
 
 > Status: technical preview. The API and mod are usable for experiments, but this is not a finished consumer mod. Read [Security](#security) before exposing it to a network.
 
-Current public release: `0.5.1` ([GitHub Release](https://github.com/ikuntar/mindustry-agent/releases/tag/v0.5.1)).
+Current public release: `0.6.0` ([GitHub Release](https://github.com/ikuntar/mindustry-agent/releases/tag/v0.6.0)).
 
 ## What is included
 
@@ -21,7 +21,7 @@ Current public release: `0.5.1` ([GitHub Release](https://github.com/ikuntar/min
 There are two related tool surfaces:
 
 ```text
-session API: 39 tools exposed by the mod at /tools and /mcp
+session API: 40 tools exposed by the mod at /tools and /mcp
 Node MCP:    the separate mcp-server package (mock/stdio development surface)
 ```
 

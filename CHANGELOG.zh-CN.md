@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.0
+
+- 新增 raw-v2 地图数据面（`MND2`，floor/overlay/block/team/flags/construction_target）并保留 raw-v1。
+- 新增 `get_flow` 队伍/核心滚动流量读数。
+
 ## 0.5.1
 
 - 同格已有同种 `ConstructBlock` 时，`build` 返回 `constructing/constructionSite/alreadyPresent`，不再误报 `invalid_placement`。

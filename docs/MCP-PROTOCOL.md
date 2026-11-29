@@ -3,7 +3,7 @@
 状态：Node MCP 实现说明，2026-11-26，`mindustry-agent` 0.4.3。
 适用范围：`mcp-server/` 对外暴露的 MCP 工具。当前同时有 `MockGameAdapter`（协议测试）和
 `ProbeGameAdapter`（真实 v160.8 + probe mod）；Node MCP 当前 27 个工具，mod session API
-当前 39 个工具。本文描述 Node MCP 的协议和动作语义；session API 的完整工具面见
+当前 40 个工具。本文描述 Node MCP 的协议和动作语义；session API 的完整工具面见
 `docs/SESSION-API.md`。
 
 ---
@@ -341,7 +341,7 @@ content、map/event 数据面、局部区域查询、配置 schema、移动/攻�
 真实游戏验证、逐项验收和剩余缺口以以下文档为准：
 
 - `docs/REALITY-CHECK.md`：真实 v160.8 测试记录（历史工具数已在页首说明）
-- `docs/PLAYER-PARITY.md`：当前 mod session API 的 39 个工具和玩家能力对齐
+- `docs/PLAYER-PARITY.md`：当前 mod session API 的 40 个工具和玩家能力对齐
 - `docs/SESSION-API.md`：session REST/MCP 入口的完整契约
 
 仍属于工程边界的事项：多客户端互斥、完整重连/心跳矩阵、精细的每帧动作预算与背压、

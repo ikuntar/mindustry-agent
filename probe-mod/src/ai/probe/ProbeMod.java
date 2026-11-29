@@ -154,7 +154,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.5.1";
+    private static final String VERSION = "0.6.0";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -182,6 +182,11 @@ public class ProbeMod extends Mod {
     private final Map<Long, MapSnapshot> mapSnapshots = new LinkedHashMap<>();
     private volatile long mapRevision = 0;
     private long lastMapCaptureTick = -1;
+    private long flowLastTick = -1;
+    private long[] flowLastAmounts;
+    private long[][] flowIn;
+    private long[][] flowOut;
+    private int flowBucket = 0;
     private final String dataBaseUrl = System.getenv().getOrDefault(
             "PROBE_DATA_BASE", "http://127.0.0.1:" + DATA_PORT + "/data");
 
@@ -450,6 +455,11 @@ public class ProbeMod extends Mod {
         synchronized (idempotentResponses) {
             idempotentResponses.clear();
         }
+        flowLastTick = -1;
+        flowLastAmounts = null;
+        flowIn = null;
+        flowOut = null;
+        flowBucket = 0;
         synchronized (mapSnapshots) {
             mapSnapshots.clear();
         }
@@ -485,6 +495,7 @@ public class ProbeMod extends Mod {
         if (mapSnapshotNeeded(tick)) {
             captureMapSnapshot(tick);
         }
+        sampleFlow();
 
         for (int i = 0; i < 50; i++) {
             Command command = queue.poll();
@@ -2622,6 +2633,21 @@ public class ProbeMod extends Mod {
             return;
         }
 
+        if ("get_flow".equals(op)) {
+            if (assistant == null) {
+                replyError(command, "no_assistant", "Assistant is not spawned");
+                return;
+            }
+            String target = request.getString("target", "team");
+            if (!target.equals("team") && !target.equals("core")) {
+                replyError(command, "unsupported_target", "get_flow currently supports target=team|core");
+                return;
+            }
+            int window = Math.max(1, Math.min(60, request.getInt("window", 5)));
+            reply(command, flowJson(target, window));
+            return;
+        }
+
         if ("pause_queue".equals(op) || "resume_queue".equals(op)) {
             if (assistant == null) {
                 replyError(command, "no_assistant", "Assistant is not spawned");
@@ -4532,6 +4558,7 @@ public class ProbeMod extends Mod {
             case "list_unit_types":
             case "query_area":
             case "get_queue":
+            case "get_flow":
             case "get_action_result":
             case "get_action_log":
             case "get_config_schema":
@@ -5428,6 +5455,76 @@ public class ProbeMod extends Mod {
                 .put("error", error));
     }
 
+    private void sampleFlow() {
+        if (assistant == null || Vars.state == null || !Vars.state.isGame()) return;
+        int count = Vars.content.items().size;
+        if (count <= 0) return;
+        if (flowLastAmounts == null || flowLastAmounts.length != count) {
+            flowLastAmounts = new long[count];
+            flowIn = new long[60][count];
+            flowOut = new long[60][count];
+            for (int i = 0; i < count; i++) flowLastAmounts[i] = assistant.team.items().get(Vars.content.item(i));
+            flowLastTick = (long) Vars.state.tick;
+            return;
+        }
+        long now = (long) Vars.state.tick;
+        if (now - flowLastTick >= 60) {
+            // Start a fresh one-second bucket. A long pause/load jump does not
+            // invent production; it simply clears the stale bucket.
+            flowBucket = (flowBucket + 1) % 60;
+            java.util.Arrays.fill(flowIn[flowBucket], 0L);
+            java.util.Arrays.fill(flowOut[flowBucket], 0L);
+            flowLastTick = now;
+        }
+        for (int i = 0; i < count; i++) {
+            Item item = Vars.content.item(i);
+            long amount = assistant.team.items().get(item);
+            long delta = amount - flowLastAmounts[i];
+            if (delta > 0) flowIn[flowBucket][i] += delta;
+            else if (delta < 0) flowOut[flowBucket][i] -= delta;
+            flowLastAmounts[i] = amount;
+        }
+    }
+
+    private Jval flowJson(String target, int windowSeconds) {
+        Jval result = Jval.newObject()
+                .put("target", target)
+                .put("windowSeconds", windowSeconds)
+                .put("samples", windowSeconds)
+                .put("source", "team-item-delta")
+                .put("reliable", flowIn != null);
+        Jval items = Jval.newObject();
+        Jval saturated = Jval.newArray();
+        if (flowIn == null || assistant == null) {
+            result.put("items", items).put("saturated", saturated);
+            return result;
+        }
+        int count = Vars.content.items().size;
+        int capacity = 0;
+        for (CoreBuild core : assistant.team.cores()) capacity += core.block.itemCapacity;
+        long[] in = new long[count], out = new long[count];
+        for (int bucket = 0; bucket < windowSeconds; bucket++) {
+            int idx = (flowBucket - bucket + 60) % 60;
+            for (int i = 0; i < count; i++) {
+                in[i] += flowIn[idx][i];
+                out[i] += flowOut[idx][i];
+            }
+        }
+        ItemModule teamItems = assistant.team.items();
+        for (int i = 0; i < count; i++) {
+            Item item = Vars.content.item(i);
+            long amount = teamItems.get(item);
+            double inRate = in[i] / (double) windowSeconds;
+            double outRate = out[i] / (double) windowSeconds;
+            items.put(item.name, Jval.newObject()
+                    .put("in", inRate)
+                    .put("out", outRate)
+                    .put("net", inRate - outRate));
+            if (capacity > 0 && amount >= capacity) saturated.add(item.name);
+        }
+        return result.put("items", items).put("saturated", saturated);
+    }
+
     private boolean mapSnapshotNeeded(long tick) {
         return mapRevision == 0 || tick - lastMapCaptureTick >= 600;
     }
@@ -5441,6 +5538,10 @@ public class ProbeMod extends Mod {
         short[] teams = new short[cells];
         short[] drops = new short[cells];
         short[] solids = new short[cells];
+        short[] floors = new short[cells];
+        short[] overlays = new short[cells];
+        short[] flags = new short[cells];
+        short[] constructionTargets = new short[cells];
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 Tile tile = Vars.world.tile(x, y);
@@ -5451,14 +5552,32 @@ public class ProbeMod extends Mod {
                 if (!discovered) continue;
                 Item drop = tile.drop();
                 if (drop != null) drops[index] = (short) (drop.id + 1);
-                if (!visible) continue;
-                blocks[index] = (short) tile.block().id;
-                teams[index] = (short) tile.team().id;
-                solids[index] = (short) (tile.block().solid ? 1 : 0);
+                // raw-v2: preserve the game's floor/overlay/block/build model.
+                // Undiscovered tiles are all zero. Discovered-but-currently-hidden
+                // tiles expose only the discovered flag, never terrain/layers.
+                int flagBits = 32;
+                if (visible) {
+                    floors[index] = (short) tile.floor().id;
+                    overlays[index] = (short) tile.overlay().id;
+                    blocks[index] = (short) tile.block().id;
+                    teams[index] = (short) tile.team().id;
+                    if (tile.solid()) flagBits |= 1;
+                    if (tile.passable()) flagBits |= 2;
+                    if (tile.synthetic()) flagBits |= 4;
+                    if (tile.breakable()) flagBits |= 8;
+                    if (tile.build instanceof ConstructBlock.ConstructBuild construction
+                            && construction.current != null) {
+                        constructionTargets[index] = (short) construction.current.id;
+                        flagBits |= 16;
+                    }
+                    solids[index] = (short) (tile.block().solid ? 1 : 0);
+                }
+                flags[index] = (short) flagBits;
             }
         }
         long revision = ++mapRevision;
-        MapSnapshot snapshot = new MapSnapshot(revision, width, height, blocks, teams, drops, solids);
+        MapSnapshot snapshot = new MapSnapshot(revision, width, height, blocks, teams, drops, solids,
+                floors, overlays, flags, constructionTargets);
         synchronized (mapSnapshots) {
             mapSnapshots.put(revision, snapshot);
             while (mapSnapshots.size() > 8) {
@@ -6342,6 +6461,7 @@ public class ProbeMod extends Mod {
             case "pickup_payload":
             case "drop_payload":
             case "get_queue":
+            case "get_flow":
             case "pause_queue":
             case "resume_queue":
             case "clear_queue":
@@ -6846,6 +6966,12 @@ public class ProbeMod extends Mod {
         tools.add(tool("get_queue",
                 "Read the assistant build/deconstruct queue, paused state, per-entry progress/blocked state, and visible construction sites. Clear only removes plans; it does not silently remove half-built ConstructBlocks.",
                 inputSchema(Jval.newObject(), Jval.newArray())));
+        tools.add(tool("get_flow",
+                "Read team/core item in/out/net rates from a rolling window (1..60 seconds). This is sampled team-item movement; it is not a per-building exact transfer audit.",
+                inputSchema(Jval.newObject()
+                        .put("target", property("string").put("enum", Jval.newArray().add("team").add("core")))
+                        .put("window", property("integer").put("minimum", 1).put("maximum", 60)),
+                        Jval.newArray())));
         tools.add(tool("pause_queue",
                 "Pause the assistant build/deconstruct queue without pausing the game.",
                 inputSchema(Jval.newObject(), Jval.newArray())));
@@ -7145,6 +7271,8 @@ public class ProbeMod extends Mod {
                 return;
             }
             String path = exchange.getRequestURI().getPath();
+            String dataQuery = exchange.getRequestURI().getQuery();
+            boolean rawV2 = dataQuery != null && (dataQuery.contains("format=raw-v2") || dataQuery.contains("format=v2"));
             if (!path.startsWith("/data/")) {
                 sendText(exchange, 404, "not found", "text/plain", false);
                 return;
@@ -7171,7 +7299,9 @@ public class ProbeMod extends Mod {
                     sendText(exchange, 410, "ref_expired", "text/plain", false);
                     return;
                 }
-                sendBytes(exchange, 200, snapshot.manifest(dataBase).toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8), "application/json", "\"map-" + revision + "\"", method.equals("HEAD"));
+                Jval manifest = rawV2 ? snapshot.manifestV2(dataBase) : snapshot.manifest(dataBase);
+                String tag = rawV2 ? "\"map-v2-" + revision + "\"" : "\"map-" + revision + "\"";
+                sendBytes(exchange, 200, manifest.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8), "application/json", tag, method.equals("HEAD"));
                 return;
             }
             if ("map".equals(parts[0])) {
@@ -7183,18 +7313,20 @@ public class ProbeMod extends Mod {
                 byte[] body;
                 String etag;
                 if (parts.length == 2) {
-                    body = snapshot.toBytes();
-                    etag = "\"map-" + revision + "\"";
+                    body = rawV2 ? snapshot.toBytesV2() : snapshot.toBytes();
+                    etag = rawV2 ? "\"map-v2-" + revision + "\"" : "\"map-" + revision + "\"";
                 } else if (parts.length == 5 && "chunk".equals(parts[2])) {
                     try {
                         int cx = Integer.parseInt(parts[3]);
                         int cy = Integer.parseInt(parts[4]);
-                        body = snapshot.chunkBytes(cx, cy);
+                        body = rawV2 ? snapshot.chunkBytesV2(cx, cy) : snapshot.chunkBytes(cx, cy);
                         if (body == null) {
                             sendText(exchange, 404, "chunk out of range", "text/plain", false);
                             return;
                         }
-                        etag = "\"map-" + revision + "-chunk-" + cx + "-" + cy + "\"";
+                        etag = rawV2
+                                ? "\"map-v2-" + revision + "-chunk-" + cx + "-" + cy + "\""
+                                : "\"map-" + revision + "-chunk-" + cx + "-" + cy + "\"";
                     } catch (NumberFormatException error) {
                         sendText(exchange, 400, "bad chunk coordinates", "text/plain", false);
                         return;
@@ -7547,8 +7679,14 @@ public class ProbeMod extends Mod {
         final short[] teams;
         final short[] drops;
         final short[] solids;
+        // raw-v2 layers; raw-v1 accessors keep using the original arrays.
+        final short[] floors;
+        final short[] overlays;
+        final short[] flags;
+        final short[] constructionTargets;
 
-        MapSnapshot(long revision, int width, int height, short[] blocks, short[] teams, short[] drops, short[] solids) {
+        MapSnapshot(long revision, int width, int height, short[] blocks, short[] teams, short[] drops, short[] solids,
+                    short[] floors, short[] overlays, short[] flags, short[] constructionTargets) {
             this.revision = revision;
             this.width = width;
             this.height = height;
@@ -7556,6 +7694,10 @@ public class ProbeMod extends Mod {
             this.teams = teams;
             this.drops = drops;
             this.solids = solids;
+            this.floors = floors;
+            this.overlays = overlays;
+            this.flags = flags;
+            this.constructionTargets = constructionTargets;
         }
 
         byte[] toBytes() {
@@ -7569,6 +7711,81 @@ public class ProbeMod extends Mod {
             for (short value : drops) buffer.putShort(value);
             for (short value : solids) buffer.putShort(value);
             return buffer.array();
+        }
+
+        byte[] toBytesV2() {
+            int cells = width * height;
+            ByteBuffer buffer = ByteBuffer.allocate(16 + cells * 12).order(ByteOrder.LITTLE_ENDIAN);
+            buffer.put((byte) 'M').put((byte) 'N').put((byte) 'D').put((byte) '2');
+            buffer.putInt(width).putInt(height).putInt(6);
+            for (short value : floors) buffer.putShort(value);
+            for (short value : overlays) buffer.putShort(value);
+            for (short value : blocks) buffer.putShort(value);
+            for (short value : teams) buffer.putShort(value);
+            for (short value : flags) buffer.putShort(value);
+            for (short value : constructionTargets) buffer.putShort(value);
+            return buffer.array();
+        }
+
+        byte[] chunkBytesV2(int cx, int cy) {
+            int startX = cx * MAP_CHUNK_SIZE;
+            int startY = cy * MAP_CHUNK_SIZE;
+            if (startX < 0 || startY < 0 || startX >= width || startY >= height) return null;
+            int chunkWidth = Math.min(MAP_CHUNK_SIZE, width - startX);
+            int chunkHeight = Math.min(MAP_CHUNK_SIZE, height - startY);
+            int cells = chunkWidth * chunkHeight;
+            ByteBuffer buffer = ByteBuffer.allocate(24 + cells * 12).order(ByteOrder.LITTLE_ENDIAN);
+            buffer.put((byte) 'M').put((byte) 'N').put((byte) 'C').put((byte) '2');
+            buffer.putInt(cx).putInt(cy).putInt(chunkWidth).putInt(chunkHeight).putInt(6);
+            short[][] layers = {floors, overlays, blocks, teams, flags, constructionTargets};
+            for (short[] layer : layers) {
+                for (int y = 0; y < chunkHeight; y++) {
+                    for (int x = 0; x < chunkWidth; x++) {
+                        buffer.putShort(layer[(startY + y) * width + startX + x]);
+                    }
+                }
+            }
+            return buffer.array();
+        }
+
+        Jval manifestV2(String baseUrl) {
+            Jval blocksMap = Jval.newObject();
+            Jval floorsMap = Jval.newObject();
+            Jval overlaysMap = Jval.newObject();
+            for (Block block : Vars.content.blocks()) {
+                blocksMap.put(block.name, block.id);
+                if (block instanceof Floor floor) {
+                    floorsMap.put(floor.name, floor.id);
+                    overlaysMap.put(floor.name, floor.id);
+                }
+            }
+            return Jval.newObject()
+                    .put("ref", "obs://map/rev/" + revision)
+                    .put("revision", revision)
+                    .put("kind", "map")
+                    .put("format", "raw-v2")
+                    .put("fog", Vars.state.rules != null && Vars.state.rules.fog)
+                    .put("visibility", "assistant-team")
+                    .put("schema", Jval.newObject()
+                            .put("width", width)
+                            .put("height", height)
+                            .put("layers", Jval.newArray()
+                                    .add("floor_id").add("overlay_id").add("block_id")
+                                    .add("team").add("flags").add("construction_target_id"))
+                            .put("dtype", "int16-le")
+                            .put("coord", "tile")
+                            .put("flags", "bit0=solid, bit1=passable, bit2=synthetic, bit3=breakable, bit4=construction, bit5=discovered; hidden/undiscovered layers are zero")
+                            .put("construction_target_id", "0=none; target block id for build1/build2 otherwise")
+                            .put("blocks", blocksMap)
+                            .put("floorIds", floorsMap)
+                            .put("overlayIds", overlaysMap)
+                            .put("chunkSize", MAP_CHUNK_SIZE))
+                    .put("bytes", 16 + width * height * 12)
+                    .put("access", Jval.newObject()
+                            .put("mode", "http-readonly")
+                            .put("baseUrl", baseUrl)
+                            .put("readOnly", true)
+                            .put("expires", System.currentTimeMillis() + 3600000L));
         }
 
         byte[] chunkBytes(int cx, int cy) {

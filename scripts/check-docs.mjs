@@ -27,7 +27,7 @@ check(session.includes("ETag") && session.includes("HEAD"), "SESSION-API documen
 check(!/Accept-Ranges: bytes/.test(session) || session.includes("不再声明"), "SESSION-API does not falsely promise control-plane ranges");
 
 const toolNames = [...source.matchAll(/tools\.add\(tool\("([^"]+)"/g)].map((m) => m[1]);
-check(toolNames.length === 39, `ProbeMod exposes 39 tools (found ${toolNames.length})`);
+check(toolNames.length === 40, `ProbeMod exposes 40 tools (found ${toolNames.length})`);
 for (const name of toolNames) {
   check(session.includes(name), `SESSION-API lists tool ${name}`);
 }

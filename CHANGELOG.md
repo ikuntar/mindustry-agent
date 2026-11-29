@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.0
+
+- 新增 raw-v2 地图数据面：`MND2`，分层 `floor_id/overlay_id/block_id/team/flags/construction_target_id`；flags 含 solid/passable/synthetic/breakable/construction/discovered，施工 tile 可看目标方块。raw-v1 保留兼容。
+- 新增 `get_flow {target:"team"|"core", window}`，按队伍库存变化采样 items 的 in/out/net 和 saturated；明确不是逐建筑精确审计。
+
 ## 0.5.1
 
 - 同格已有同种 `ConstructBlock` 时，`build` 返回 `constructing/constructionSite/alreadyPresent`，不再误报 `invalid_placement`。

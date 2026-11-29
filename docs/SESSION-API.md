@@ -307,7 +307,8 @@ GET /data/events/{revision}/page/{cursor}
 
 - 二进制/NDJSON，不包成 MCP JSON。
 - 支持 `Content-Length`、`Content-Range`、`ETag`/revision；`If-None-Match` 命中返回 `304`。
-- raw 地图层 `drop_id` 的编码是 `0=无矿，item.id+1=该物品`；例如 copper 的 `drop_id=1`。客户端必须用 manifest 的 `schema.items` / `schema.dropIds` 解码，不能把 `drop_id == item.id` 当作矿。
+- raw-v1 地图层 `drop_id` 的编码是 `0=无矿，item.id+1=该物品`；例如 copper 的 `drop_id=1`。客户端必须用 manifest 的 `schema.items` / `schema.dropIds` 解码，不能把 `drop_id == item.id` 当作矿。
+- raw-v2 使用 `format=raw-v2`，层为 `floor_id/overlay_id/block_id/team/flags/construction_target_id`；施工 tile 的 `block_id` 是 `build1/build2`，目标方块看 `construction_target_id`。
 - token 用 header，不放 URL。
 - `POST /session` 返回 `sessionToken` 和独立的 `dataToken`（以及 `dataBaseUrl`、`modVersion`、`guideVersion`、`guideTopics`、`guideBytes`、`guideHash`、`guideFallback`）；`/data` 只接受 data token，控制面只接受 session token。`/guide` 同时返回 `X-Guide-Bytes`、`X-Guide-Hash`、`X-Guide-Version`、`X-Guide-Topic`、`X-Guide-Fallback` 响应头；`guideHash` 是**基础 guide** 的内容身份，`?topic=` 变体的 hash 以该次响应头为准。
 - `GET/HEAD /guide`：`HEAD` 只取元数据；支持 `ETag: "sha256:..."`，`If-None-Match` 匹配返回 304。`?topic=build|economy` 追加主题，未知 topic 返回 400；不再静默回退基础指南。
@@ -373,7 +374,7 @@ POST /mcp   MCP Streamable HTTP
 - `initialize`：返回 `protocolVersion=2024-11-05`、`serverInfo=mindustry-agent`、
   `Mcp-Session-Id`
 - `notifications/initialized`：202，无 body
-- `tools/list`：39 个核心工具
+- `tools/list`：40 个核心工具
 - `tools/call`：复用现有游戏动作队列，返回 MCP text content
 - `resources/list` / `resources/read`：`mindustry://guide`
 - `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
@@ -393,7 +394,7 @@ POST /mcp   MCP Streamable HTTP
 - 许多 host 不支持热重载，首次配置后要重启。
 - 本项目的推荐流程是 session prompt，不依赖 MCP 配置。
 - MCP 和 REST 共享同一份工具 schema 与游戏动作队列，避免行为漂移。
-- 当前暴露 39 个核心工具（27 个基础 + `get_config_schema`/`get_tech_tree`/`control_building`/`release_building`/`boost`/`pickup_payload`/`drop_payload` + `get_spawns`），其余内部调试 op 不搬。
+- 当前暴露 40 个核心工具（27 个基础 + `get_config_schema`/`get_tech_tree`/`control_building`/`release_building`/`boost`/`pickup_payload`/`drop_payload` + `get_spawns`），其余内部调试 op 不搬。
 
 ## 9. 弹窗设计
 
@@ -476,13 +477,13 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
 - `/actions/{opId}`：动作状态轮询
 - `/guide`：完整游戏知识指南；`?topic=build|economy` 追加主题
 - `/docs/{name}`：session 后可读 `SESSION-API.md`、`API-DATA-CONTRACT.md`、`MCP-PROTOCOL.md`、`REALITY-CHECK.md`、`LOGIC-PROCESSOR-GUIDE.md`；只接受固定文件名，路径穿越/其他文件返回 404
-- `/tools`：39 个核心工具的 JSON Schema（get_context/get_area/get_tile/get_spawns/query_area/get_unit/list_unit_types/move_to/attack/mine/build_plan/get_queue/pause_queue/resume_queue/clear_queue/withdraw/deposit/configure/research/deconstruct/repair/set_stance/release/possess/respawn/pause/resume/command_units/control_building/release_building/boost/pickup_payload/drop_payload/get_config_schema/get_tech_tree/follow/get_action_result/cancel/stop）
+- `/tools`：40 个核心工具的 JSON Schema（get_context/get_area/get_tile/get_spawns/query_area/get_unit/list_unit_types/move_to/attack/mine/build_plan/get_queue/get_flow/pause_queue/resume_queue/clear_queue/withdraw/deposit/configure/research/deconstruct/repair/set_stance/release/possess/respawn/pause/resume/command_units/control_building/release_building/boost/pickup_payload/drop_payload/get_config_schema/get_tech_tree/follow/get_action_result/cancel/stop）
 - 默认绑定 `127.0.0.1:47600`；设置 `PROBE_SESSION_BIND=0.0.0.0` 才开放局域网，Bearer 鉴权
 - 通用动作路由：REST 层不复制游戏逻辑，直接复用 `ProbeMod.handle`
 
 待完成：
 
-- 39 个核心工具的 schema 已接入 `/tools`，错误码随动作读写回
+- 40 个核心工具的 schema 已接入 `/tools`，错误码随动作读写回
 - `/data/map` + Range、`/data/events` NDJSON 迁移进 mod
 - session token 失效/刷新按钮
 - 弹窗/UX
@@ -515,7 +516,7 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
 部分完成：
 
 - `POST /mcp` 的 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`、`ping`
-- 39 个核心工具与 REST 共用 `toolsJson()` schema
+- 40 个核心工具与 REST 共用 `toolsJson()` schema
 - `Mcp-Session-Id`
 - `resources/list` / `resources/read`：`mindustry://guide`
 - `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
@@ -590,7 +591,7 @@ hosted 世界仅在离线、必须由手机拥有世界时才做。
 - `GET /actions/{opId}`：入队 `get_action_result`
 - `GET /`：控制面/数据面端点索引
 - `GET /guide`：完整游戏知识指南（`docs/GAME-GUIDE.md` 打进 mod jar）
-- `GET /tools`：39 个核心工具 JSON Schema
+- `GET /tools`：40 个核心工具 JSON Schema
 - `GET /events/wait`：长轮询事件；支持 `since`、`timeoutMs`、`types`、`limit`
 - `game_pause` / `game_resume` / `wave_start` / `wave_end` 事件 + `context.paused`
 - `POST /mcp`：最小 MCP Streamable HTTP 子集（initialize/tools/list/tools/call/ping）
