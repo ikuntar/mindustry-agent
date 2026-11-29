@@ -243,10 +243,12 @@ GET  /content?type=blocks|items|units|liquids&query=&limit=
 
 会话 `/actions` 只允许 `/tools` 暴露的 35 个名字；内部调试 op 只走本地 probe
 socket/token，且默认由 `PROBE_ENABLE_DEBUG_OPS` 关闭。`build_plan` 在 session 层展开为多个 `build`/`deconstruct` 调用，
-返回 `{status,data:{results,allowPartial}}`；失败时可能没有 `opId`（不返回空字符串）。
+返回 `{status,data:{results,allowPartial}}`；有成功子项时返回 plan 级 `opId`
+（同时有 `planOpId`），轮询它得到全部 placement 的最终 `data.results[]`；失败且没有
+成功子项时可能没有 `opId`（不返回空字符串）。
 它按顺序逐块执行，不是原子事务；`allowPartial=false` 只表示遇到首个失败就停止，
 失败前的成功块已经生效。每个 `data.results[]` 项带 `x/y/block`，失败项的错误也在
-该项里。`status=queued` 只表示已入队，单块 build 的 op 要等目标 tile 真正出现方块
+该项里。plan 级 op 会聚合每个子 op 的最终状态。`status=queued` 只表示已入队，单块 build 的 op 要等目标 tile 真正出现方块
 才 `done`，计划被引擎丢弃则 `failed/build_dropped`，campaign 未解锁返回
 `block_locked`。
 

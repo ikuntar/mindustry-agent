@@ -153,7 +153,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.4.6";
+    private static final String VERSION = "0.4.7";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -525,7 +525,7 @@ public class ProbeMod extends Mod {
             }
             return;
         }
-        for (Op op : ops.values()) {
+        for (Op op : new java.util.ArrayList<>(ops.values())) {
             if (!"running".equals(op.status)) continue;
             if (op.startUnitId >= 0 && (assistant.dead || assistant.id != op.startUnitId)) {
                 op.status = "failed";
@@ -1499,6 +1499,7 @@ public class ProbeMod extends Mod {
                 replyError(command, "op_not_found", "Unknown opId " + opId);
                 return;
             }
+            refreshPlanOp(result);
             reply(command, result.toJson().put("paused", pausedState));
             return;
         }
@@ -1999,7 +2000,16 @@ public class ProbeMod extends Mod {
             float worldY = worldOf(y);
             float worldRadius = worldOf(radius);
             int maxUnits = Math.max(1, Math.min(64, request.getInt("maxUnits", 64)));
-            int maxBuildings = Math.max(1, Math.min(64, request.getInt("maxBuildings", 64)));
+            int maxBuildings = Math.max(1, Math.min(256, request.getInt("maxBuildings", 64)));
+            int cursorX = Integer.MIN_VALUE, cursorY = Integer.MIN_VALUE;
+            Jval cursor = request.get("cursor");
+            if (cursor != null && cursor.isObject()) {
+                Jval cx = cursor.get("x"), cy = cursor.get("y");
+                if (cx != null && cx.isNumber() && cy != null && cy.isNumber()) {
+                    cursorX = cx.asInt();
+                    cursorY = cy.asInt();
+                }
+            }
             boolean includeUnits = request.getBool("includeUnits", true);
             boolean includeBuildings = request.getBool("includeBuildings", true);
             boolean includeEnemies = request.getBool("includeEnemies", false);
@@ -2033,21 +2043,28 @@ public class ProbeMod extends Mod {
 
             Jval buildings = Jval.newArray();
             boolean buildingsTruncated = false;
+            Jval nextBuilding = null;
             if (includeBuildings) {
                 int tileX = Vars.world.toTile(worldX);
                 int tileY = Vars.world.toTile(worldY);
                 int tileRadius = (int) Math.ceil(radius);
                 outer:
-                for (int dx = -tileRadius; dx <= tileRadius; dx++) {
-                    for (int dy = -tileRadius; dy <= tileRadius; dy++) {
+                for (int dy = -tileRadius; dy <= tileRadius; dy++) {
+                    for (int dx = -tileRadius; dx <= tileRadius; dx++) {
                         Tile tile = Vars.world.tile(tileX + dx, tileY + dy);
                         Building building = tile == null ? null : tile.build;
                         if (building == null || building.team != team) continue;
                         if (!buildingVisible(building)) continue;
                         if (tile.x != building.tile.x || tile.y != building.tile.y) continue;
+                        if (cursorX != Integer.MIN_VALUE
+                                && (tile.y < cursorY || (tile.y == cursorY && tile.x < cursorX))) continue;
                         if (Math.hypot(building.x - worldX, building.y - worldY) > worldRadius) continue;
                         if (buildings.asArray().size >= maxBuildings) {
                             buildingsTruncated = true;
+                            nextBuilding = Jval.newObject()
+                                    .put("x", tile.x)
+                                    .put("y", tile.y)
+                                    .put("unit", "tile");
                             break outer;
                         }
                         Jval entry = Jval.newObject()
@@ -2089,7 +2106,8 @@ public class ProbeMod extends Mod {
                     .put("truncated", Jval.newObject()
                             .put("radius", requestedRadius > radius)
                             .put("units", unitsTruncated)
-                            .put("buildings", buildingsTruncated))
+                            .put("buildings", buildingsTruncated)
+                            .put("next", nextBuilding))
                     .put("units", units)
                     .put("buildings", buildings));
             return;
@@ -4593,17 +4611,44 @@ public class ProbeMod extends Mod {
         return requested.equals(applied);
     }
 
+    private void refreshPlanOp(Op plan) {
+        if (!"build_plan".equals(plan.kind) || plan.planResults == null) return;
+        boolean allTerminal = true;
+        boolean anyFailed = false;
+        for (Jval row : plan.planResults.asArray()) {
+            Jval data = row.get("data");
+            String childId = data == null ? "" : data.getString("opId", "");
+            Op child = childId.isEmpty() ? null : ops.get(childId);
+            if (child == null) {
+                allTerminal = false;
+                row.put("status", "unknown");
+                continue;
+            }
+            row.put("status", child.status).put("result", child.toJson());
+            boolean terminal = !"queued".equals(child.status) && !"running".equals(child.status);
+            if (!terminal) allTerminal = false;
+            if ("failed".equals(child.status) || "cancelled".equals(child.status)) anyFailed = true;
+        }
+        if (allTerminal) {
+            plan.status = anyFailed ? "failed" : "done";
+        } else {
+            plan.status = "running";
+        }
+    }
+
     private Op newOp(String kind) {
-        pruneOps();
-        if (ops.size() >= MAX_OPS) throw new OpCapacityException();
-        Op op = new Op();
-        op.id = "op-" + (++opSeq);
-        op.kind = kind;
-        op.status = "queued";
-        op.createdTick = Vars.state.tick;
-        op.startUnitId = assistant == null ? -1 : assistant.id;
-        ops.put(op.id, op);
-        return op;
+        synchronized (ops) {
+            pruneOps();
+            if (ops.size() >= MAX_OPS) throw new OpCapacityException();
+            Op op = new Op();
+            op.id = "op-" + (++opSeq);
+            op.kind = kind;
+            op.status = "queued";
+            op.createdTick = Vars.state.tick;
+            op.startUnitId = assistant == null ? -1 : assistant.id;
+            ops.put(op.id, op);
+            return op;
+        }
     }
 
     private void pruneOps() {
@@ -6099,6 +6144,7 @@ public class ProbeMod extends Mod {
 
         boolean allowPartial = request.getBool("allowPartial", false);
         Jval results = Jval.newArray();
+        java.util.List<String> childOpIds = new java.util.ArrayList<>();
         boolean failed = false;
         String lastOpId = "";
 
@@ -6134,7 +6180,10 @@ public class ProbeMod extends Mod {
                 results.add(response);
                 if (response != null && response.getBool("ok", false)) {
                     Jval data = response.get("data");
-                    if (data != null && data.get("opId") != null) lastOpId = data.getString("opId", lastOpId);
+                    if (data != null && data.get("opId") != null) {
+                        lastOpId = data.getString("opId", lastOpId);
+                        childOpIds.add(lastOpId);
+                    }
                 } else {
                     failed = true;
                     if (!allowPartial) break;
@@ -6171,7 +6220,20 @@ public class ProbeMod extends Mod {
                 .put("data", Jval.newObject().put("results", results))
                 .put("paused", pausedState)
                 .put("allowPartial", allowPartial);
-        if (!lastOpId.isEmpty()) payload.put("opId", lastOpId);
+
+        // A successful plan gets a plan-level op so polling the returned id
+        // yields the final per-placement results. Failed-only plans keep the
+        // old no-opId shape: there is nothing async to poll.
+        if (!childOpIds.isEmpty()) {
+            Op plan = newOp("build_plan");
+            plan.status = failed ? "failed" : "queued";
+            plan.planResults = results;
+            plan.planChildIds.addAll(childOpIds);
+            plan.data = Jval.newObject().put("results", results);
+            payload.put("opId", plan.id).put("planOpId", plan.id);
+        } else if (!lastOpId.isEmpty()) {
+            payload.put("opId", lastOpId);
+        }
         return payload;
     }
 
@@ -6460,13 +6522,14 @@ public class ProbeMod extends Mod {
                 "Read fixed wave spawn points from WaveSpawner. Returns tile x/y, wave team, dropZoneRadius/enemyCoreBuildRadius in tiles, polygonCoreProtection, showSpawns and per-point visibility. With fog enabled, hidden points are omitted unless rules.hideSpawns is false (minimap exposes them).",
                 inputSchema(Jval.newObject(), Jval.newArray())));
         tools.add(tool("query_area",
-                "Read units and buildings within a radius in tile units. includeUnits/includeBuildings default true; includeEnemies defaults false, so pass includeEnemies=true when searching for enemies. Each row has entity; detail=full adds the unit/building sensor object.",
+                "Read units and buildings within a radius in tile units. includeUnits/includeBuildings default true; includeEnemies defaults false. Buildings are capped by maxBuildings (default 64, max 256); when truncated, pass truncated.next as cursor to continue row-major without duplicates or gaps. Each row has entity; detail=full adds the unit/building sensor object.",
                 inputSchema(Jval.newObject()
                         .put("x", property("number").put("description", "tile x"))
                         .put("y", property("number").put("description", "tile y"))
                         .put("radius", property("number").put("description", "radius in tiles, capped at 32").put("maximum", 32))
                         .put("maxUnits", property("integer").put("maximum", 64))
-                        .put("maxBuildings", property("integer").put("maximum", 64))
+                        .put("maxBuildings", property("integer").put("maximum", 256))
+                        .put("cursor", property("object").put("description", "truncated.next from the previous query_area response; tile coordinates"))
                         .put("includeUnits", property("boolean"))
                         .put("includeBuildings", property("boolean"))
                         .put("includeEnemies", property("boolean"))
@@ -7339,6 +7402,8 @@ public class ProbeMod extends Mod {
         Building targetBuilding;
         Vec2 targetPosition;
         Jval targetTiles;
+        Jval planResults;
+        java.util.List<String> planChildIds = new java.util.ArrayList<>();
         int buildX;
         int buildY;
         Block buildBlock;

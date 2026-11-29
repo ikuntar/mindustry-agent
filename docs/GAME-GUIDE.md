@@ -203,8 +203,9 @@ Serpulo 常见物品：
   传送带成功的子项可能带 `warnings[]`（`output_blocked`/`output_faces_air`/
   `output_faces_back`/`output_out_of_bounds`），不要忽略；它代表朝向或落点可疑，
   不代表 build 失败。
-  `opId` 只是最后一个子 build 的 opId，plan 级结果只看 `data.results[]`；
-  轮询子 op 只用于等待建造完成，不用于取逐块 `replaced`/`previousBlock`/失败项。
+  有成功子项时 `opId` 是 **plan 级 op**；轮询它会返回 `data.results[]` 的逐块
+  最终状态（`status`、子 op 的 `data`/错误），不再只有最后一格。失败且没有子 op
+  的计划可能不返回 `opId`。
   `deconstruct` 的初始 `data` 另含 `targets[]`、`skipped[]` 和 `requested`；
   轮询子 op 同样看不到 plan 级 skipped。
 - 提交前用 `get_tile {x,y,block,rotation}` 检查 `floor`/`liquid`/`solid` 和

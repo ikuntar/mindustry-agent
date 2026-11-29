@@ -562,7 +562,7 @@ POST /actions {"op":"get_tech_tree","flat":true,"offset":0,"limit":500}
 
 ```text
 { x, y, requestedRadius, radius,
-  truncated:{radius,units,buildings},
+  truncated:{radius,units,buildings,next?:{x,y,unit:"tile"}},
   units[], buildings[] }
 ```
 
@@ -574,7 +574,9 @@ POST /actions {"op":"get_tech_tree","flat":true,"offset":0,"limit":500}
 ```
 
 `itemList` 是 `[{item,amount}]`。`includeUnits/includeBuildings` 默认 true；
-`includeEnemies` 默认 false；`radius` 上限 32 tile，单位/建筑上限各 64 条。
+`includeEnemies` 默认 false；`radius` 上限 32 tile，单位上限 64 条，建筑默认 64、
+可通过 `maxBuildings` 提到 256。建筑被截断时 `truncated.next` 是下一批起点，按 tile
+坐标传给下一次请求的 `cursor`；扫描顺序是 row-major，不会重复/漏格。
 `x/y`、`radius`、`units[].x/y`、`buildings[].x/y` 都是 tile；`tileX/tileY` 是
 便于对照的整数 tile。
 
@@ -595,7 +597,9 @@ insufficient_resources, invalid_placement, out_of_range, success
 ```
 
 `build_plan` 返回 `{status, data:{results[]}, paused, allowPartial, opId?}`；
-逐块结果可能是 `{ok, x, y, block, data, warnings?}` 或
+有成功子项时 `opId`/`planOpId` 指向 plan 级 op，轮询它返回带 `status` 和子 `result`
+的完整 `data.results[]`；失败且没有成功子项时可以没有 `opId`。逐块结果可能是
+`{ok, x, y, block, data, warnings?}` 或
 `{ok:false,error:{code,message}}`。成功项的 `data.costCharged` 表示实际是否扣库存；
 沙盒/`infiniteResources` 下为 false，不能靠库存差反推建造是否成功。目标格已有同种方块会返回
 `{ok:true,built:true,alreadyPresent:true}`，这是幂等成功，不是重复建造失败。

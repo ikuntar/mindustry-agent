@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.4.7
+
+- `build_plan` 有成功子项时返回 plan 级 `opId`/`planOpId`；`get_action_result` 会聚合全部 placement 的最终 `data.results[]`，不再只保留最后一格。
+- `query_area` 增加 `truncated.next` 与 `cursor` 续扫，建筑上限可由 64 提到 256；row-major 扫描不重复、不漏格。
+- 目标格已有同种建筑物时返回 `alreadyPresent:true`，重复 build 不再被当作失败。
+
 ## 0.4.6
 
 - 401 响应改为 JSON `{code,message,bootstrapRequired}`，不再只有状态码。

@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.4.7
+
+- `build_plan` 有成功子项时返回 plan 级 `opId`/`planOpId`，轮询可得到全部 placement 的最终结果。
+- `query_area` 增加 `truncated.next`/`cursor` 和最高 256 条建筑。
+- 目标格已有同种建筑物返回 `alreadyPresent:true`。
+
 ## 0.4.6
 
 - 401 响应改为 JSON `{code,message,bootstrapRequired}`。
