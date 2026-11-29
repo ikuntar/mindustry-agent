@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.1
+
+- 同格已有同种 `ConstructBlock` 时，`build` 返回 `constructing/constructionSite/alreadyPresent`，不再误报 `invalid_placement`。
+
 ## 0.5.0
 
 - 新增 `get_queue`/`pause_queue`/`resume_queue`/`clear_queue`；清空默认保留半成品并返回 `abandonedConstructions`。

@@ -154,7 +154,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.5.0";
+    private static final String VERSION = "0.5.1";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -3807,6 +3807,24 @@ public class ProbeMod extends Mod {
                             .put("queued", false)
                             .put("built", true)
                             .put("alreadyPresent", true));
+                    return;
+                }
+                // A half-built ConstructBlock is a valid idempotent target for
+                // the same block. Do not turn the active construction site into
+                // an invalid_placement failure.
+                if (targetTile != null && targetTile.build instanceof ConstructBlock.ConstructBuild construction
+                        && construction.team == team && construction.current == block) {
+                    reply(command, Jval.newObject()
+                            .put("block", blockName)
+                            .put("x", x)
+                            .put("y", y)
+                            .put("queued", true)
+                            .put("built", false)
+                            .put("constructing", true)
+                            .put("constructionSite", true)
+                            .put("alreadyPresent", true)
+                            .put("targetBlock", blockName)
+                            .put("progress", construction.progress));
                     return;
                 }
                 String placeReason = targetTile == null ? "out_of_bounds" : placementReason(targetTile, block, team);
