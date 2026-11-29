@@ -156,7 +156,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.7.0";
+    private static final String VERSION = "0.7.1";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -4099,6 +4099,14 @@ public class ProbeMod extends Mod {
         return result;
     }
 
+    private float drillEffectiveBoost(Drill drill) {
+        float raw = drill.liquidBoostIntensity;
+        // DrillBuild.updateTile feeds the same speed into warmup, so the
+        // steady output is raw^2. BurstDrill overrides updateTile and uses a
+        // linear speed multiplier.
+        return drill instanceof BurstDrill ? raw : raw * raw;
+    }
+
     private Jval drillSpeedsJson(Drill drill) {
         Jval result = Jval.newArray();
         for (Block block : Vars.content.blocks()) {
@@ -4124,8 +4132,9 @@ public class ProbeMod extends Mod {
                     .put("itemsPerSecond", 60f / Math.max(0.0001f, ticks) * drill.size * drill.size)
                     .put("coverageTiles", drill.size * drill.size)
                     .put("boostMultiplier", drill.liquidBoostIntensity)
-                    .put("runtimeSpeedMultiplier", drill.liquidBoostIntensity)
-                    .put("coreDatabaseBoost", drill.liquidBoostIntensity * drill.liquidBoostIntensity)
+                    .put("runtimeSpeedMultiplier", drillEffectiveBoost(drill))
+                    .put("steadyStateMultiplier", drillEffectiveBoost(drill))
+                    .put("coreDatabaseBoost", drillEffectiveBoost(drill))
                     .put("liquidBoostIntensity", drill.liquidBoostIntensity)
                     .put("presentInWorld", present));
         }
@@ -4197,8 +4206,9 @@ public class ProbeMod extends Mod {
                     .put("hardnessDrillMultiplier", drill.hardnessDrillMultiplier)
                     .put("coverageTiles", drill.size * drill.size)
                     .put("boostMultiplier", drill.liquidBoostIntensity)
-                    .put("runtimeSpeedMultiplier", drill.liquidBoostIntensity)
-                    .put("coreDatabaseBoost", drill.liquidBoostIntensity * drill.liquidBoostIntensity)
+                    .put("runtimeSpeedMultiplier", drillEffectiveBoost(drill))
+                    .put("steadyStateMultiplier", drillEffectiveBoost(drill))
+                    .put("coreDatabaseBoost", drillEffectiveBoost(drill))
                     .put("liquidBoostIntensity", drill.liquidBoostIntensity)
                     .put("blockedItems", itemNamesJson(drill.blockedItems))
                     .put("drillSpeeds", drillSpeedsJson(drill));

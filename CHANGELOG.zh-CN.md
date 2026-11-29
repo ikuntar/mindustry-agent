@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.1
+
+- 修正钻头水增益口径：`liquidBoostIntensity` 是原始 1.6；普通 `Drill` 的 `speed` 与 `warmup` 都趋近 1.6，稳态实际输出为 `1.6²=2.56`。`BurstDrill` 仍是线性 1.6。
+- `/content` 的 `runtimeSpeedMultiplier`/`steadyStateMultiplier` 改为真实稳态倍率；`coreDatabaseBoost` 与普通 Drill 的平方值一致，不再描述为“仅 UI 数字”。
+- 文档纠正：气动钻钛矿 0.43/s -> 1.11/s 是实际稳态输出。
+
 ## 0.7.0
 
 - `get_flow` 支持建筑目标 `{x,y}`/`{buildingId}`，按需注册、60 秒环形窗口、`samples/partial/observedSeconds`；不再把 team 库存 delta 当成建筑吞吐。

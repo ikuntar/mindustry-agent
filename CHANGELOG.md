@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.1
+
+- Correct drill liquid-boost semantics: `liquidBoostIntensity` is the raw 1.6 factor; normal `Drill` feeds it into both `speed` and `warmup`, so steady-state output is `1.6² = 2.56`. `BurstDrill` remains linear 1.6.
+- `/content` `runtimeSpeedMultiplier` / `steadyStateMultiplier` now report the real steady-state multiplier; `coreDatabaseBoost` matches the squared value for normal Drills and is no longer described as UI-only.
+- Docs now state that pneumatic-drill titanium output 0.43/s -> 1.11/s is real steady-state output.
+
 ## 0.7.0
 
 - `get_flow` now accepts a visible building target `{x,y}` / `{buildingId}`, with on-demand 60-second buckets, `samples/partial/observedSeconds`; team inventory delta is no longer presented as building throughput.

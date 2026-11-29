@@ -459,7 +459,7 @@ parameters: {
   functional: { hasItems, hasLiquids, hasPower, consumesPower, outputsPower,
                 requiresOre, requiresLiquidFloor, configurable },
   buildTimeTicks, itemCapacity, coverageTiles?, boostMultiplier?,
-  runtimeSpeedMultiplier?, coreDatabaseBoost?,
+  runtimeSpeedMultiplier?, steadyStateMultiplier?, coreDatabaseBoost?,
   inputs?: [{item?,liquid?,amount,amountPerSecond?,optional,booster}], // item amount=配方用量, liquid amount=每 tick 用量
   outputs?: [{item,amount,chance?,weight?}], // chance/weight 目前用于 Separator 类随机产出
   liquidOutputs?: [{liquid,amount,perSecond}],
@@ -467,7 +467,7 @@ parameters: {
   blockedItems?: string[],
   drillSpeeds?: [{floor,item,hardness,drillTier,drillTimeTicks,speedMultiplier,
                   secondsPerItem,itemsPerSecond,coverageTiles,boostMultiplier,
-                  runtimeSpeedMultiplier,coreDatabaseBoost,liquidBoostIntensity,
+                  runtimeSpeedMultiplier,steadyStateMultiplier,coreDatabaseBoost,liquidBoostIntensity,
                   presentInWorld}],
   pumpAmountPerTick?: number, liquidPerSecond?: number, liquidSource?: string,
   turret?: { maxAmmo, ammoPerShot, reloadTicks, range, minRange, targetAir, targetGround,
@@ -496,13 +496,14 @@ parameters: {
 - `outputs` 是 `[{item,amount}]`；`drillTimeTicks` 不等于实际秒数，实际钻孔速度还受
   `hardnessDrillMultiplier`、矿物硬度、覆盖格数、液体/加速影响。
 - `pumpAmountPerTick` / `liquidPerSecond` 只对泵类方块出现。
-- `liquidBoostIntensity` / `runtimeSpeedMultiplier` / `boostMultiplier` 是钻头
-  `Drill.update` 实际使用的液体速度倍率；实际每秒产量还要乘当前覆盖矿格数和
-  `optionalEfficiency`。
-- `coreDatabaseBoost` 是游戏内核心数据库 `Stats` 页显示的值。`Drill.setStats`
-  把它显示为 `liquidBoostIntensity * liquidBoostIntensity`，所以机械钻显示
-  `1.6² = 2.56`、爆破钻显示 `1.8² = 3.24`；这不是 `Drill.update` 的实际倍率。
-  API 同时返回两者，避免把 UI 数字当成运行时速度。
+- `liquidBoostIntensity` / `boostMultiplier` 是原始液体倍率（1.6）。
+- `runtimeSpeedMultiplier` / `steadyStateMultiplier` 是稳态实际输出倍率：
+  普通 `Drill` 的 `speed` 和 `warmup` 都趋近 1.6，稳态为 `1.6² = 2.56`；
+  `BurstDrill`（impact-drill/eruption-drill）的 `updateTile` 不使用 warmup 相乘，保持线性倍率。
+- `coreDatabaseBoost` 与普通 `Drill` 的稳态倍率一致（1.6²=2.56，爆破钻
+  1.8²=3.24）；核心数据库不是凭空写平方，而是反映了 warmup 的二次效应。
+- 实际每秒产量还要乘当前覆盖矿格数、`optionalEfficiency` 和 `efficiency`；
+  钻头刚启动时 warmup 未到稳态，读数会低于该倍率。
 - `plans` 对 `UnitFactory`/`UnitAssembler` 是生产方案；`upgrades` 对
   `Reconstructor` 是升级对。
 - `weapons[].range` 是武器原始射程；`get_unit.entity.rangeTiles` / `UnitType.range`
