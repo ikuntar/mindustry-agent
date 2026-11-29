@@ -206,7 +206,11 @@ Serpulo 常见物品：
   有成功子项时 `opId` 是 **plan 级 op**；轮询它会返回 `data.results[]` 的逐块
   最终状态（`status`、子 op 的 `data`/错误），不再只有最后一格。失败且没有子 op
   的计划可能不返回 `opId`。
-  `deconstruct` 的初始 `data` 另含 `targets[]`、`skipped[]` 和 `requested`；
+  队列用 `get_queue` 检查；`pause_queue`/`resume_queue` 只暂停建造队列，不影响游戏暂停。`clear_queue` 默认只清计划，不删除半成品 `ConstructBlock`，也不会自动退款；需要清除半成品必须显式 `deconstruct`。
+
+  施工中的 tile 不是目标方块：`get_tile.blockType` 为 `"construction"`，`block` 为 `build1`/`build2`，`targetBlock` 是实际要建的方块，`constructionProgress` 是进度。资源不足时它是 blocked，不是 failed。
+
+  `deconstruct` 接受 `targets[]` 或 `area:{x,y,w,h}`；area 按 `Build.validBreak` 自动选可拆对象，逐格不可拆项进 `skipped[]`。初始 `data` 另含 `targets[]`、`skipped[]`、`requested`。
   轮询子 op 同样看不到 plan 级 skipped。
 - 提交前用 `get_tile {x,y,block,rotation}` 检查 `floor`/`liquid`/`solid` 和
   `canPlace`/`placeReason`；会话 build 会检查 buildRange，超出范围返回

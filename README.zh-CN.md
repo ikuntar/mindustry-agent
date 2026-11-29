@@ -8,7 +8,7 @@
 
 > 状态：技术预览。API 和 mod 可以用于实验，但还不是完成的消费级 mod。暴露到网络前请先阅读[安全说明](#安全)。
 
-当前公开版本：`0.4.8`（[GitHub Release](https://github.com/ikuntar/mindustry-agent/releases/tag/v0.4.8)）。
+当前公开版本：`0.5.0`（[GitHub Release](https://github.com/ikuntar/mindustry-agent/releases/tag/v0.5.0)）。
 
 ## 项目内容
 
@@ -21,7 +21,7 @@
 有两套相关但不同的工具面：
 
 ```text
-session API:  mod 在 /tools 和 /mcp 暴露的 35 个工具
+session API:  mod 在 /tools 和 /mcp 暴露的 39 个工具
 Node MCP:     独立的 mcp-server 包（mock/stdio 开发面），27 个工具
 ```
 
@@ -96,7 +96,7 @@ mod 会启动一个带认证的 HTTP 控制面：
 POST /session      一次性 bootstrap -> sessionToken
 GET  /context      有界的游戏上下文
 GET  /guide        游戏知识指南
-GET  /tools        35 个工具 schema
+GET  /tools        39 个工具 schema
 POST /actions      {kind: ...} -> opId
 GET  /actions/{id} 轮询动作状态
 GET  /events/wait  有界长轮询

@@ -22,7 +22,7 @@ get_config_schema, get_tech_tree, control_building, release_building, boost, pic
 
 另有 `/content`、`/capabilities`、`/guide`、`/events/wait`、`/data` 等读接口。
 
-旧 Node MCP 27 工具和 raw probe 调试面保留测试入口；本文列出的 35 个工具才是
+旧 Node MCP 27 工具和 raw probe 调试面保留测试入口；本文列出的 39 个工具才是
 产品 session 契约。旧调试入口不等于正式权限，`possess`/`respawn`/`pause`/
 `resume`/`command_units` 等已进入 session。
 

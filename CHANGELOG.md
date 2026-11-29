@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.0
+
+- 建造/拆除队列模型：新增 `get_queue`、`pause_queue`、`resume_queue`、`clear_queue`；清空队列默认只清计划，保留半成品 `ConstructBlock` 并返回 `abandonedConstructions`。
+- `get_tile`/`get_area`/`query_area` 增加 `blockType:"construction"`、`targetBlock`、`previousBlock`、`constructionProgress`、`constructing/deconstructing`。
+- 资源不足时建造保持 `running + blockedReason=insufficient_resources`，不再立即 failed；`build` 不再在入队前拒绝资源不足。
+- `deconstruct` 支持 `area:{x,y,w,h}`，按 `Build.validBreak` 自动选可拆对象并报告 skipped。
+
 ## 0.4.8
 
 - `get_tile` 的 `canPlace=false` 和 `build`/`build_plan` 的 `invalid_placement` 增加 `placeDetail`，给出具体方块、液体、矿硬度/tier 或敌方核心保护原因。

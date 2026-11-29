@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.0
+
+- 新增 `get_queue`/`pause_queue`/`resume_queue`/`clear_queue`；清空默认保留半成品并返回 `abandonedConstructions`。
+- 施工状态可读：`blockType:"construction"`、`targetBlock`、`constructionProgress`、`constructing/deconstructing`。
+- 资源不足保持 blocked，不再立即 failed；`deconstruct` 支持 area。
+
 ## 0.4.8
 
 - `get_tile`/`build`/`build_plan` 的 `placeReason` 增加 `placeDetail`（方块/液体/矿硬度/tier）。

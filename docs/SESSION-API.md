@@ -241,7 +241,7 @@ GET  /content?type=blocks|items|units|liquids&query=&limit=
   已解锁/可研究节点省略该字段，`researched` 与 `unlocked` 不是同一状态。`content` 只接受有 TechNode 的方块/单位；物品没有
   独立 tech node，物品层级要用 `parameters.inputs/outputs` 和产出方块的 tech depth 推导。
 
-会话 `/actions` 只允许 `/tools` 暴露的 35 个名字；内部调试 op 只走本地 probe
+会话 `/actions` 只允许 `/tools` 暴露的 39 个名字；内部调试 op 只走本地 probe
 socket/token，且默认由 `PROBE_ENABLE_DEBUG_OPS` 关闭。`build_plan` 在 session 层展开为多个 `build`/`deconstruct` 调用，
 返回 `{status,data:{results,allowPartial}}`；有成功子项时返回 plan 级 `opId`
 （同时有 `planOpId`），轮询它得到全部 placement 的最终 `data.results[]`；失败且没有
@@ -373,7 +373,7 @@ POST /mcp   MCP Streamable HTTP
 - `initialize`：返回 `protocolVersion=2024-11-05`、`serverInfo=mindustry-agent`、
   `Mcp-Session-Id`
 - `notifications/initialized`：202，无 body
-- `tools/list`：35 个核心工具
+- `tools/list`：39 个核心工具
 - `tools/call`：复用现有游戏动作队列，返回 MCP text content
 - `resources/list` / `resources/read`：`mindustry://guide`
 - `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
@@ -393,7 +393,7 @@ POST /mcp   MCP Streamable HTTP
 - 许多 host 不支持热重载，首次配置后要重启。
 - 本项目的推荐流程是 session prompt，不依赖 MCP 配置。
 - MCP 和 REST 共享同一份工具 schema 与游戏动作队列，避免行为漂移。
-- 当前暴露 35 个核心工具（27 个基础 + `get_config_schema`/`get_tech_tree`/`control_building`/`release_building`/`boost`/`pickup_payload`/`drop_payload` + `get_spawns`），其余内部调试 op 不搬。
+- 当前暴露 39 个核心工具（27 个基础 + `get_config_schema`/`get_tech_tree`/`control_building`/`release_building`/`boost`/`pickup_payload`/`drop_payload` + `get_spawns`），其余内部调试 op 不搬。
 
 ## 9. 弹窗设计
 
@@ -476,13 +476,13 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
 - `/actions/{opId}`：动作状态轮询
 - `/guide`：完整游戏知识指南；`?topic=build|economy` 追加主题
 - `/docs/{name}`：session 后可读 `SESSION-API.md`、`API-DATA-CONTRACT.md`、`MCP-PROTOCOL.md`、`REALITY-CHECK.md`、`LOGIC-PROCESSOR-GUIDE.md`；只接受固定文件名，路径穿越/其他文件返回 404
-- `/tools`：35 个核心工具的 JSON Schema（get_context/get_area/get_tile/get_spawns/query_area/get_unit/list_unit_types/move_to/attack/mine/build_plan/withdraw/deposit/configure/research/deconstruct/repair/set_stance/release/possess/respawn/pause/resume/command_units/control_building/release_building/boost/pickup_payload/drop_payload/get_config_schema/get_tech_tree/follow/get_action_result/cancel/stop）
+- `/tools`：39 个核心工具的 JSON Schema（get_context/get_area/get_tile/get_spawns/query_area/get_unit/list_unit_types/move_to/attack/mine/build_plan/get_queue/pause_queue/resume_queue/clear_queue/withdraw/deposit/configure/research/deconstruct/repair/set_stance/release/possess/respawn/pause/resume/command_units/control_building/release_building/boost/pickup_payload/drop_payload/get_config_schema/get_tech_tree/follow/get_action_result/cancel/stop）
 - 默认绑定 `127.0.0.1:47600`；设置 `PROBE_SESSION_BIND=0.0.0.0` 才开放局域网，Bearer 鉴权
 - 通用动作路由：REST 层不复制游戏逻辑，直接复用 `ProbeMod.handle`
 
 待完成：
 
-- 35 个核心工具的 schema 已接入 `/tools`，错误码随动作读写回
+- 39 个核心工具的 schema 已接入 `/tools`，错误码随动作读写回
 - `/data/map` + Range、`/data/events` NDJSON 迁移进 mod
 - session token 失效/刷新按钮
 - 弹窗/UX
@@ -515,7 +515,7 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
 部分完成：
 
 - `POST /mcp` 的 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`、`ping`
-- 35 个核心工具与 REST 共用 `toolsJson()` schema
+- 39 个核心工具与 REST 共用 `toolsJson()` schema
 - `Mcp-Session-Id`
 - `resources/list` / `resources/read`：`mindustry://guide`
 - `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
@@ -590,7 +590,7 @@ hosted 世界仅在离线、必须由手机拥有世界时才做。
 - `GET /actions/{opId}`：入队 `get_action_result`
 - `GET /`：控制面/数据面端点索引
 - `GET /guide`：完整游戏知识指南（`docs/GAME-GUIDE.md` 打进 mod jar）
-- `GET /tools`：35 个核心工具 JSON Schema
+- `GET /tools`：39 个核心工具 JSON Schema
 - `GET /events/wait`：长轮询事件；支持 `since`、`timeoutMs`、`types`、`limit`
 - `game_pause` / `game_resume` / `wave_start` / `wave_end` 事件 + `context.paused`
 - `POST /mcp`：最小 MCP Streamable HTTP 子集（initialize/tools/list/tools/call/ping）

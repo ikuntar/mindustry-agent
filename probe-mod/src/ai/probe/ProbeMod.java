@@ -75,6 +75,7 @@ import mindustry.world.blocks.production.Separator;
 import mindustry.world.blocks.production.WallCrafter;
 import mindustry.core.World;
 import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.ControlBlock;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
@@ -153,7 +154,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.4.8";
+    private static final String VERSION = "0.5.0";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -624,15 +625,20 @@ public class ProbeMod extends Mod {
                     }
                 }
                 if (active != null) {
-                    if (active.stuck && !assistant.team.items().has(op.buildBlock.requirements)) {
-                        op.status = "failed";
-                        op.progress = 0f;
+                    if (active.stuck) {
+                        // A player build plan that runs out of resources remains
+                        // in the queue; it is blocked, not failed. The
+                        // ConstructBlock and its progress stay in the world.
+                        op.progress = Math.max(0f, Math.min(0.99f, active.progress));
                         op.data = Jval.newObject()
-                                .put("code", "insufficient_resources")
-                                .put("message", "Build plan is stuck and the core lacks required items")
                                 .put("block", op.buildBlock.name)
                                 .put("x", op.buildX)
-                                .put("y", op.buildY);
+                                .put("y", op.buildY)
+                                .put("queued", true)
+                                .put("built", false)
+                                .put("blocked", true)
+                                .put("blockedReason", "insufficient_resources")
+                                .put("progress", op.progress);
                         continue;
                     }
                     op.progress = Math.max(0f, Math.min(0.99f, active.progress));
@@ -1048,6 +1054,14 @@ public class ProbeMod extends Mod {
                         .put("capacity", building.block.liquidCapacity));
             }
             result.put("liquidItems", liquids);
+        }
+        if (building instanceof ConstructBlock.ConstructBuild construction) {
+            result.put("construction", true)
+                    .put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                    .put("previousBlock", construction.previous == null ? "air" : construction.previous.name)
+                    .put("constructing", !construction.activeDeconstruct)
+                    .put("deconstructing", construction.activeDeconstruct)
+                    .put("constructionProgress", construction.progress);
         }
         if (building instanceof Drill.DrillBuild drill) {
             result.put("lastDrillSpeedPerSecond", drill.lastDrillSpeed * 60f)
@@ -1845,10 +1859,18 @@ public class ProbeMod extends Mod {
                     .put("alwaysReplace", block.alwaysReplace)
                     .put("replaceable", block.replaceable)
                     .put("synthetic", tile.synthetic())
-                    .put("blockType", tile.build != null ? "building"
+                    .put("blockType", tile.build instanceof ConstructBlock.ConstructBuild ? "construction"
+                            : tile.build != null ? "building"
                             : block.breakable ? "breakable_prop"
                             : block.alwaysReplace ? "replaceable_terrain" : "terrain")
                     .put("spawnZone", spawnZoneJson(tile.worldx(), tile.worldy()));
+            if (tile.build instanceof ConstructBlock.ConstructBuild construction) {
+                data.put("constructing", !construction.activeDeconstruct)
+                        .put("deconstructing", construction.activeDeconstruct)
+                        .put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                        .put("previousBlock", construction.previous == null ? "air" : construction.previous.name)
+                        .put("constructionProgress", construction.progress);
+            }
             String queriedBlock = request.getString("block", "");
             if (!queriedBlock.isEmpty()) {
                 Block placement = Vars.content.block(queriedBlock);
@@ -2123,6 +2145,13 @@ public class ProbeMod extends Mod {
                         if (building instanceof Turret.TurretBuild turret) {
                             entry.put("ammoTotal", turret.totalAmmo);
                         }
+                        entry.put("blockType", building instanceof ConstructBlock.ConstructBuild ? "construction" : "building");
+                        if (building instanceof ConstructBlock.ConstructBuild construction) {
+                            entry.put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                                    .put("constructing", !construction.activeDeconstruct)
+                                    .put("deconstructing", construction.activeDeconstruct)
+                                    .put("constructionProgress", construction.progress);
+                        }
                         entry.put("entity", entityJson(building));
                         if (fullDetail) entry.put("building", buildingJson(building));
                         buildings.add(entry);
@@ -2231,6 +2260,13 @@ public class ProbeMod extends Mod {
                         }
                         if (tile.build instanceof Turret.TurretBuild turret) {
                             entry.put("ammoTotal", turret.totalAmmo);
+                        }
+                        if (tile.build instanceof ConstructBlock.ConstructBuild construction) {
+                            entry.put("blockType", "construction")
+                                    .put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                                    .put("constructing", !construction.activeDeconstruct)
+                                    .put("deconstructing", construction.activeDeconstruct)
+                                    .put("constructionProgress", construction.progress);
                         }
                     }
                     minX = Math.min(minX, tile.x);
@@ -2574,6 +2610,82 @@ public class ProbeMod extends Mod {
             }
             clearControlledBuildingTargets();
             reply(command, Jval.newObject().put("stopped", true).put("cancelled", cancelled));
+            return;
+        }
+
+        if ("get_queue".equals(op)) {
+            if (assistant == null) {
+                replyError(command, "no_assistant", "Assistant is not spawned");
+                return;
+            }
+            reply(command, buildQueueJson());
+            return;
+        }
+
+        if ("pause_queue".equals(op) || "resume_queue".equals(op)) {
+            if (assistant == null) {
+                replyError(command, "no_assistant", "Assistant is not spawned");
+                return;
+            }
+            boolean pause = "pause_queue".equals(op);
+            assistant.updateBuilding(!pause);
+            Jval result = buildQueueJson();
+            result.put("paused", pause);
+            reply(command, result);
+            return;
+        }
+
+        if ("clear_queue".equals(op)) {
+            if (assistant == null) {
+                replyError(command, "no_assistant", "Assistant is not spawned");
+                return;
+            }
+            String mode = request.getString("mode", "all");
+            if (!mode.equals("all") && !mode.equals("build") && !mode.equals("deconstruct")) {
+                replyError(command, "bad_request", "mode must be all, build, or deconstruct");
+                return;
+            }
+            if (request.getBool("removePartial", false)) {
+                replyError(command, "bad_request", "removePartial is not allowed; use deconstruct for construction sites");
+                return;
+            }
+            java.util.List<BuildPlan> kept = new java.util.ArrayList<>();
+            Jval cleared = Jval.newArray();
+            Jval sites = Jval.newArray();
+            for (BuildPlan plan : assistant.plans()) {
+                boolean deconstruct = plan.breaking;
+                boolean match = mode.equals("all") || (mode.equals("deconstruct") == deconstruct);
+                if (!match) {
+                    kept.add(plan);
+                    continue;
+                }
+                Tile tile = Vars.world.tiles.in(plan.x, plan.y) ? Vars.world.tile(plan.x, plan.y) : null;
+                Jval entry = Jval.newObject()
+                        .put("x", plan.x).put("y", plan.y)
+                        .put("mode", deconstruct ? "deconstruct" : "build")
+                        .put("block", plan.block == null
+                                ? (tile == null ? "" : tile.block().name)
+                                : plan.block.name);
+                cleared.add(entry);
+                if (tile != null && tile.build instanceof ConstructBlock.ConstructBuild construction
+                        && (deconstruct == construction.activeDeconstruct)) {
+                    sites.add(Jval.newObject()
+                            .put("x", plan.x).put("y", plan.y)
+                            .put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                            .put("progress", construction.progress)
+                            .put("state", "abandoned"));
+                }
+            }
+            assistant.plans().clear();
+            for (BuildPlan plan : kept) assistant.plans().addLast(plan);
+            if (kept.isEmpty()) assistant.clearBuilding();
+            reply(command, Jval.newObject()
+                    .put("cleared", cleared)
+                    .put("clearedCount", cleared.asArray().size)
+                    .put("abandonedConstructions", sites)
+                    .put("keptCount", kept.size())
+                    .put("removePartial", false)
+                    .put("paused", !assistant.updateBuilding()));
             return;
         }
 
@@ -3185,22 +3297,50 @@ public class ProbeMod extends Mod {
                 return;
             }
             Jval targets = request.get("targets");
-            if (targets == null && request.get("x") != null && request.get("y") != null) {
+            Jval area = request.get("area");
+            boolean areaSelection = false;
+            if (targets == null && area != null && area.isObject()) {
+                int ax = area.getInt("x", Integer.MIN_VALUE);
+                int ay = area.getInt("y", Integer.MIN_VALUE);
+                int aw = area.getInt("w", area.getInt("width", -1));
+                int ah = area.getInt("h", area.getInt("height", -1));
+                if (aw <= 0 || ah <= 0) {
+                    replyError(command, "bad_request", "deconstruct area requires x/y/w/h in tile units");
+                    return;
+                }
+                targets = Jval.newArray();
+                areaSelection = true;
+                for (int yy = ay; yy < ay + ah; yy++) {
+                    for (int xx = ax; xx < ax + aw; xx++) {
+                        if (!Vars.world.tiles.in(xx, yy)) continue;
+                        Tile candidate = Vars.world.tile(xx, yy);
+                        if (candidate == null || candidate.block() == Blocks.air) continue;
+                        if (!Build.validBreak(assistant.team, xx, yy)) continue;
+                        targets.add(Jval.newObject().put("x", xx).put("y", yy));
+                    }
+                }
+            } else if (targets == null && request.get("x") != null && request.get("y") != null) {
                 targets = Jval.newArray().add(Jval.newObject()
                         .put("x", request.getInt("x", 0))
                         .put("y", request.getInt("y", 0)));
             }
             if (targets == null || !targets.isArray() || targets.asArray().isEmpty()) {
-                replyError(command, "bad_request", "deconstruct requires targets[]");
+                replyError(command, "bad_request", "deconstruct requires targets[] or area {x,y,w,h}");
                 return;
             }
-            boolean allowPartial = request.getBool("allowPartial", request.getBool("skipMissing", false));
+            boolean allowPartial = areaSelection || request.getBool("allowPartial", request.getBool("skipMissing", false));
             Jval planned = Jval.newArray();
             Jval skipped = Jval.newArray();
             for (Jval target : targets.asArray()) {
                 int x = target.get("x").asInt();
                 int y = target.get("y").asInt();
                 Tile targetTile = Vars.world.tiles.in(x, y) ? Vars.world.tile(x, y) : null;
+                if (targetTile != null && targetTile.build != null) {
+                    // A multi-tile building is addressed by its origin.
+                    x = targetTile.build.tile.x;
+                    y = targetTile.build.tile.y;
+                    targetTile = Vars.world.tile(x, y);
+                }
                 if (targetTile == null || targetTile.block() == Blocks.air) {
                     if (allowPartial) {
                         skipped.add(Jval.newObject().put("x", x).put("y", y)
@@ -3236,7 +3376,8 @@ public class ProbeMod extends Mod {
             result.data = Jval.newObject()
                     .put("targets", planned)
                     .put("skipped", skipped)
-                    .put("requested", targets.asArray().size);
+                    .put("requested", targets.asArray().size)
+                    .put("areaSelection", areaSelection);
             reply(command, result.toJson());
             return;
         }
@@ -3687,21 +3828,6 @@ public class ProbeMod extends Mod {
             }
             boolean infiniteResources = Vars.state.rules.infiniteResources
                     || team.rules().infiniteResources;
-            if (!infiniteResources && block.requirements.length > 0) {
-                StringBuilder missing = new StringBuilder();
-                for (ItemStack stack : block.requirements) {
-                    int need = (int) Math.ceil(stack.amount * Vars.state.rules.buildCostMultiplier);
-                    int have = team.items().get(stack.item);
-                    if (have < need) {
-                        if (missing.length() > 0) missing.append(", ");
-                        missing.append(stack.item.name).append(" ").append(have).append("/").append(need);
-                    }
-                }
-                if (missing.length() > 0) {
-                    replyError(command, "insufficient_resources", "Missing " + missing);
-                    return;
-                }
-            }
 
             // Queue a real BuildPlan; BuilderComp will call Build.beginPlace and
             // ConstructBuild.construct on the game thread when in range.
@@ -4387,6 +4513,7 @@ public class ProbeMod extends Mod {
             case "get_spawns":
             case "list_unit_types":
             case "query_area":
+            case "get_queue":
             case "get_action_result":
             case "get_action_log":
             case "get_config_schema":
@@ -4642,6 +4769,55 @@ public class ProbeMod extends Mod {
             return String.valueOf(requested).equals(String.valueOf(applied));
         }
         return requested.equals(applied);
+    }
+
+    private Jval buildQueueJson() {
+        Jval result = Jval.newObject()
+                .put("paused", assistant != null && !assistant.updateBuilding())
+                .put("build", Jval.newArray())
+                .put("deconstruct", Jval.newArray())
+                .put("constructionSites", Jval.newArray());
+        if (assistant == null) return result;
+        for (BuildPlan plan : assistant.plans()) {
+            Tile tile = Vars.world.tiles.in(plan.x, plan.y) ? Vars.world.tile(plan.x, plan.y) : null;
+            ConstructBlock.ConstructBuild construction = tile != null
+                    && tile.build instanceof ConstructBlock.ConstructBuild cb ? cb : null;
+            String mode = plan.breaking ? "deconstruct" : "build";
+            String state = plan.stuck ? "blocked"
+                    : construction != null && (plan.breaking == construction.activeDeconstruct) ? "running"
+                    : "queued";
+            Jval entry = Jval.newObject()
+                    .put("x", plan.x)
+                    .put("y", plan.y)
+                    .put("mode", mode)
+                    .put("block", plan.block == null
+                            ? (tile == null ? "" : tile.block().name)
+                            : plan.block.name)
+                    .put("state", state)
+                    .put("progress", construction != null ? construction.progress : plan.progress)
+                    .put("constructionSite", construction != null);
+            if (construction != null) {
+                entry.put("targetBlock", construction.current == null ? "air" : construction.current.name)
+                        .put("constructing", !construction.activeDeconstruct)
+                        .put("deconstructing", construction.activeDeconstruct);
+            }
+            if (plan.stuck) {
+                entry.put("blockedReason", plan.breaking ? "deconstruct_stuck" : "insufficient_resources");
+                if (!plan.breaking && plan.block != null) {
+                    Jval missing = Jval.newArray();
+                    for (ItemStack stack : plan.block.requirements) {
+                        int need = (int) Math.ceil(stack.amount * Vars.state.rules.buildCostMultiplier);
+                        int have = assistant.team.items().get(stack.item);
+                        if (have < need) missing.add(Jval.newObject().put("item", stack.item.name)
+                                .put("have", have).put("need", need));
+                    }
+                    if (missing.asArray().size > 0) entry.put("missing", missing);
+                }
+            }
+            result.get(mode).add(entry);
+            if (construction != null) result.get("constructionSites").add(entry);
+        }
+        return result;
     }
 
     private void refreshPlanOp(Op plan) {
@@ -6147,6 +6323,10 @@ public class ProbeMod extends Mod {
             case "boost":
             case "pickup_payload":
             case "drop_payload":
+            case "get_queue":
+            case "pause_queue":
+            case "resume_queue":
+            case "clear_queue":
                 return true;
             default:
                 return false;
@@ -6645,6 +6825,21 @@ public class ProbeMod extends Mod {
                         .put("allowPartial", property("boolean"))
                         .put("timeoutTicks", property("integer").put("maximum", 1200)),
                         Jval.newArray())));
+        tools.add(tool("get_queue",
+                "Read the assistant build/deconstruct queue, paused state, per-entry progress/blocked state, and visible construction sites. Clear only removes plans; it does not silently remove half-built ConstructBlocks.",
+                inputSchema(Jval.newObject(), Jval.newArray())));
+        tools.add(tool("pause_queue",
+                "Pause the assistant build/deconstruct queue without pausing the game.",
+                inputSchema(Jval.newObject(), Jval.newArray())));
+        tools.add(tool("resume_queue",
+                "Resume the assistant build/deconstruct queue without resuming the game.",
+                inputSchema(Jval.newObject(), Jval.newArray())));
+        tools.add(tool("clear_queue",
+                "Clear queued build/deconstruct plans. Defaults to mode=all and leaves half-built construction sites in the world; use deconstruct to remove those explicitly.",
+                inputSchema(Jval.newObject()
+                        .put("mode", property("string").put("enum", Jval.newArray().add("all").add("build").add("deconstruct")))
+                        .put("removePartial", property("boolean").put("description", "not allowed; use deconstruct for construction sites")),
+                        Jval.newArray())));
         tools.add(tool("withdraw",
                 "Withdraw items from a same-team building within 220 world units (~27.5 tiles); assistant carries one stack and returns the actual amount taken.",
                 inputSchema(Jval.newObject()
@@ -6683,10 +6878,17 @@ public class ProbeMod extends Mod {
                                         .put("properties", Jval.newObject()
                                                 .put("x", property("integer"))
                                                 .put("y", property("integer")))))
+                        .put("area", Jval.newObject()
+                                .put("description", "select game-allowed breakable tiles in a tile-space rectangle")
+                                .put("properties", Jval.newObject()
+                                        .put("x", property("integer"))
+                                        .put("y", property("integer"))
+                                        .put("w", property("integer"))
+                                        .put("h", property("integer"))))
                         .put("allowPartial", property("boolean"))
                         .put("skipMissing", property("boolean"))
                         .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray().add("targets"))));
+                        Jval.newArray())));
         tools.add(tool("repair",
                 "Repair a same-team damaged building by buildingId or tile coordinates. Requires a body with a healing weapon (UnitType.canHeal); Alpha/Beta/Gamma builders on Serpulo cannot repair.",
                 inputSchema(Jval.newObject()

@@ -77,7 +77,7 @@ LLM
 ### 当前实现状态
 
 - `mcp-server/`：MCP 接口脚手架 + `MockGameAdapter`（模拟世界，用于协议和 harness 测试）。
-- 真实 Mindustry mod adapter 已实现（`ProbeGameAdapter`）；MCP server 通过本地 socket 连接 mod，边界已落地。当前 Node MCP 有 27 个工具，session API 有 35 个工具。
+- 真实 Mindustry mod adapter 已实现（`ProbeGameAdapter`）；MCP server 通过本地 socket 连接 mod，边界已落地。当前 Node MCP 有 27 个工具，session API 有 39 个工具。
 
 ---
 

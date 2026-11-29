@@ -195,7 +195,8 @@ campaign 占领不一定置 `won=true`，优先看 `captured` / `sector.wasCaptu
   solid, breakable, replaceable,
   canPlace?, placeReason?,
   spawnZone?: { known, radius, inside, distance, nearestSpawn?, note? },
-  health?, maxHealth?, rotation?, efficiency?, progress?, warmup?, enabled?,
+  blockType, health?, maxHealth?, rotation?, efficiency?, progress?, warmup?, enabled?,
+  constructing?, deconstructing?, targetBlock?, previousBlock?, constructionProgress?,
   items?, liquidItems?: [{liquid,amount,capacity}], ammoTotal?, powerNetId?, config?,
   building?: {...}, // 见 4.0
   beltSpeed?, itemsPerSecond?, queueLength?, queue?: string[], blockedReason?
@@ -609,7 +610,24 @@ insufficient_resources, invalid_placement, out_of_range, success
 `ItemBridge`（bridge-conveyor）可用 `length`（tile）生成跨格配置；回读 `get_tile.config`。传送带成功项可能有 `warnings[]`，例如
 `output_blocked`、`output_faces_air`、`output_faces_back`、`output_out_of_bounds`；
 warnings 不是失败，但通常意味着带线不会按预期运输。
-`deconstruct` 的 `data` 是 `{targets[], skipped[], requested}`；`targets` 中的
+### 队列控制
+
+`build_plan` 是 build queue 的提交入口；`deconstruct` 是独立的 deconstruct queue，二者不再共享一个混合计划。队列支持：
+
+```text
+get_queue -> {paused, build[], deconstruct[], constructionSites[]}
+pause_queue -> 暂停队列，不影响游戏 pause
+resume_queue -> 恢复队列
+clear_queue {mode:"all"|"build"|"deconstruct", removePartial:false}
+```
+
+`clear_queue` 默认只删除计划，不删除已开始的 `ConstructBlock`，不自动退款；`abandonedConstructions[]` 会列出仍留在世界中的半成品。需要清除半成品时必须显式调用 `deconstruct`，不能靠 `removePartial:true`。
+
+`build`/`build_plan` 入队时不因缺少资源直接失败；资源不足会让队列条目/动作进入 `blockedReason:"insufficient_resources"`，保留施工进度，资源补上后继续。不要用库存差判断建造是否已扣费；看 `costCharged`/队列状态。
+
+`get_tile`/`query_area` 的 `blockType:"construction"` 表示该 tile 是施工中的 `ConstructBlock`；此时 `block` 是 `build1`/`build2`，`targetBlock` 才是玩家想建的方块，`constructionProgress`/`constructing`/`deconstructing` 表示状态。资源不足时队列/动作保持 `blocked`，不应把 `ConstructBlock` 当作已建好或直接 failed。
+
+`deconstruct` 接受 `targets[]` 或 `area:{x,y,w,h}`（tile）；area 只选择 `Build.validBreak` 允许的建筑/道具，逐格不可拆项进 `skipped[]`，多格建筑会归并到 origin。`data` 是 `{targets[], skipped[], requested, areaSelection}`；`targets` 中的
 `{x,y,status}` 只有 `done|pending`，`skipped` 是 `{x,y,reason}`，不是目标状态。
 允许拆除的地形道具由 `Build.validBreak` 和 `allowEnvironmentDeconstruct` 决定。
 多格建筑的动作目标接受 origin、中心或任意覆盖格；`query_area`/`entity` 的 `x/y`
