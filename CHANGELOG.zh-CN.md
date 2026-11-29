@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.2
+
+- 修复 session/probe 响应把客户端 `id`（如 `"f0"`）按整数解析导致 `NumberFormatException` 并闪退；现在原样回显 JSON id。
+- 增加回归测试：非数字 id 的错误响应不再抛异常。
+
 ## 0.7.1
 
 - 修正钻头水增益口径：`liquidBoostIntensity` 是原始 1.6；普通 `Drill` 的 `speed` 与 `warmup` 都趋近 1.6，稳态实际输出为 `1.6²=2.56`。`BurstDrill` 仍是线性 1.6。

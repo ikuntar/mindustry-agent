@@ -156,7 +156,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.7.1";
+    private static final String VERSION = "0.7.2";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -544,7 +544,7 @@ public class ProbeMod extends Mod {
             synchronized (command) {
                 if (command.cancelled) {
                     command.send(Jval.newObject()
-                            .put("id", command.request.getInt("id", 0))
+                            .put("id", commandId(command))
                             .put("ok", false)
                             .put("error", Jval.newObject()
                                     .put("code", "not_executed")
@@ -5496,9 +5496,16 @@ public class ProbeMod extends Mod {
         }
     }
 
+    private Jval commandId(Command command) {
+        // The client may send numeric ids or tool-call ids such as "f0".
+        // Echo the original JSON value; never parse it as an int.
+        Jval id = command == null || command.request == null ? null : command.request.get("id");
+        return id == null ? Jval.valueOf(0) : id;
+    }
+
     private void reply(Command command, Jval data) {
         command.send(Jval.newObject()
-                .put("id", command.request.getInt("id", 0))
+                .put("id", commandId(command))
                 .put("ok", true)
                 .put("data", data));
     }
@@ -5516,7 +5523,7 @@ public class ProbeMod extends Mod {
         if (placeReason != null) error.put("placeReason", placeReason);
         if (placeDetail != null) error.put("placeDetail", placeDetail);
         command.send(Jval.newObject()
-                .put("id", command.request.getInt("id", 0))
+                .put("id", commandId(command))
                 .put("ok", false)
                 .put("error", error));
     }

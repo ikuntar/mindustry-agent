@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.2
+
+- Fixed a crash where a client-supplied string command id (e.g. `"f0"`) was parsed as an integer in session/probe replies; the original JSON id is now echoed verbatim.
+- Added a regression check that non-numeric ids do not raise an exception.
+
 ## 0.7.1
 
 - Correct drill liquid-boost semantics: `liquidBoostIntensity` is the raw 1.6 factor; normal `Drill` feeds it into both `speed` and `warmup`, so steady-state output is `1.6² = 2.56`. `BurstDrill` remains linear 1.6.

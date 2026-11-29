@@ -103,6 +103,9 @@ const flow = await call("/actions", {
 });
 console.log("flow", flow.status, flow.body?.source, typeof flow.body?.items);
 if (flow.status !== 200 || !flow.body?.items || typeof flow.body.items !== "object") process.exit(1);
+const stringIdError = await rawProbe({ id: "f0", op: "no_such_op" });
+console.log("string id error", stringIdError.id, stringIdError.error?.code);
+if (stringIdError.id !== "f0" || !stringIdError.error?.code) process.exit(1);
 const toolNames = new Set((tools.body.tools ?? []).map((tool) => tool.name));
 const missingTools = expectedTools.filter((name) => !toolNames.has(name));
 console.log("tools", tools.status, tools.body.tools?.length, "missing", missingTools.join(",") || "none");
