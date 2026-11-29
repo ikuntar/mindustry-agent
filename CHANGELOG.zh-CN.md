@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.0
+
+- `get_flow` 支持建筑目标 `{x,y}`/`{buildingId}`，按需注册、60 秒环形窗口、`samples/partial/observedSeconds`；不再把 team 库存 delta 当成建筑吞吐。
+- 建筑流量拆成 accepted in/out/net；传送带增加 `insertedPerSecond`/`deliveredPerSecond` 队列 transition；钻头返回 `producedPerSecond`。
+- `get_tile.building` 增加桥字段：`link/incoming/transportTime/transportCounter/warmup/moved/wasMoved`，`bridge-conveyor` 增加缓冲/速度字段。
+- 文档说明 `ItemModule.getFlowRate` 是单目标短窗口 UI 流量；叠桥应测终点（item-void 或空 core-shard），不要累加 displayedSpeed。
+
 ## 0.6.0
 
 - 新增 raw-v2 地图数据面（`MND2`，floor/overlay/block/team/flags/construction_target）并保留 raw-v1。

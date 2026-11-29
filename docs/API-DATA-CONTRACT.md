@@ -627,14 +627,33 @@ clear_queue {mode:"all"|"build"|"deconstruct", removePartial:false}
 
 ### 流量读数
 
-`get_flow {target:"team"|"core", window:1..60}` 返回按物品的滚动窗口：
+`get_flow {target:"team"|"core"|{x,y}|{buildingId}, window:1..60}` 返回滚动窗口。
+
+team/core：
 
 ```text
-{target, windowSeconds, samples, source:"team-item-delta", reliable,
+{target, windowSeconds, samples, partial, observedSeconds, source:"team-item-delta", reliable,
  items:{copper:{in,out,net},...}, saturated:[...]}
 ```
 
-这是通过每个 tick 采样 team `ItemModule` 变化得到的 `in/out/net`，不是逐建筑精确传输审计，也不替代 `get_tile.building.lastDrillSpeedPerSecond`。`saturated` 表示该物品已达到核心总容量；满仓时 net 可能为 0，但钻头瞬时产出仍应看 `lastDrillSpeedPerSecond` 或 `get_flow` 的 in 计数。
+建筑目标：
+
+```text
+{target:{x,y,buildingId}, block, windowSeconds, samples, partial, observedSeconds,
+ trackingSinceTick, source:"building-item-delta"|"building-item-delta+conveyor-queue",
+ items:{copper:{in,out,net},...}, acceptedInPerSecond, acceptedOutPerSecond, netPerSecond,
+ capacityFull, saturated:[...], conveyor?:{...}, drill?:{...}, bridge?:{...}}
+```
+
+语义：
+
+- 第一次对某个建筑调用会注册按需采样器；`partial=true` 表示尚未观察满 `window` 秒，不能当作完整窗口。
+- 建筑 `items` 的 `in/out` 是每个 tick 采样 `ItemModule` 库存增减得到的 accepted 流量；满仓时 `capacityFull=true`，`acceptedIn` 可以合法为 0，不代表上游停产。
+- 传送带额外返回 `conveyor.insertedPerSecond`/`deliveredPerSecond`/`queueLength`/`blockedReason`，来自队列 transition 采样，而不是静态 `beltSpeed`。
+- 钻头返回 `drill.producedPerSecond`（`lastDrillSpeed*60`）；它不是库存 delta。
+- 传送带桥返回 `bridge.link/incoming/transportTime/transportCounter/warmup` 等；`bridge-conveyor` 还返回 `bufferCapacity/speed/displayedSpeed`。
+- 游戏自带的 `ItemModule.getFlowRate()` 是单目标、短窗口的 UI 流量；不能替代 60 秒多目标刷新。
+- 测叠桥时目标应选**终点**（item-void 或空 core-shard），不是把多个桥的 `displayedSpeed` 相加。
 
 `get_tile`/`query_area` 的 `blockType:"construction"` 表示该 tile 是施工中的 `ConstructBlock`；此时 `block` 是 `build1`/`build2`，`targetBlock` 才是玩家想建的方块，`constructionProgress`/`constructing`/`deconstructing` 表示状态。资源不足时队列/动作保持 `blocked`，不应把 `ConstructBlock` 当作已建好或直接 failed。
 

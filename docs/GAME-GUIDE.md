@@ -206,7 +206,7 @@ Serpulo 常见物品：
   有成功子项时 `opId` 是 **plan 级 op**；轮询它会返回 `data.results[]` 的逐块
   最终状态（`status`、子 op 的 `data`/错误），不再只有最后一格。失败且没有子 op
   的计划可能不返回 `opId`。
-  需要观察产线流量时用 `get_flow {target:"team",window:5}`；`in/out/net` 是按队伍库存变化的滚动采样，不是逐建筑精确审计。满仓时 net 可能为 0，钻头瞬时产出仍看 `get_tile.building.lastDrillSpeedPerSecond`。
+  需要观察产线流量时用 `get_flow {target:"team"|{x,y},window:5|60}`。team/core 是库存增减采样；建筑目标会给 accepted in/out，传送带给 inserted/delivered，钻头给 produced。首次查询某个建筑会从注册时开始观察，窗口未满时 `partial=true`。满仓时 acceptedIn 为 0 是正确语义，钻头瞬时产出仍看 `producedPerSecond` 或 `lastDrillSpeedPerSecond`。测叠桥应测终点（item-void 或空 core-shard），不要把各个桥的 displayedSpeed 相加。
 
 队列用 `get_queue` 检查；`pause_queue`/`resume_queue` 只暂停建造队列，不影响游戏暂停。`clear_queue` 默认只清计划，不删除半成品 `ConstructBlock`，也不会自动退款；需要清除半成品必须显式 `deconstruct`。
 

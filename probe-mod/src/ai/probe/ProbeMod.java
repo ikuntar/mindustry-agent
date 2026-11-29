@@ -62,6 +62,7 @@ import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.power.PowerNode;
 import mindustry.world.blocks.distribution.Conveyor;
 import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.distribution.BufferedItemBridge;
 import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
 import mindustry.world.blocks.defense.turrets.LiquidTurret;
@@ -124,6 +125,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -154,7 +156,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.6.0";
+    private static final String VERSION = "0.7.0";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -187,6 +189,40 @@ public class ProbeMod extends Mod {
     private long[][] flowIn;
     private long[][] flowOut;
     private int flowBucket = 0;
+    private int flowObservedBuckets = 0;
+
+    private static final int BUILDING_FLOW_MAX_TARGETS = 32;
+    private static final int BUILDING_FLOW_WINDOW = 60;
+    private final Map<Integer, BuildingFlow> buildingFlows = new LinkedHashMap<>();
+
+    /**
+     * Per-target, fixed-size observation window. A target is only sampled after
+     * get_flow registers it; there is no probe object per building in the world.
+     */
+    private static class BuildingFlow {
+        final int buildingId;
+        Building building;
+        long trackingSinceTick;
+        long lastTick = -1;
+        long lastQueryTick;
+        int bucket = 0;
+        int observedBuckets = 0;
+        boolean initialized = false;
+        long[] lastItems;
+        long[][] itemIn;
+        long[][] itemOut;
+        boolean initializedQueue = false;
+        int previousQueueLength = 0;
+        Item[] previousQueue = new Item[3];
+        long[] inserted = new long[BUILDING_FLOW_WINDOW];
+        long[] delivered = new long[BUILDING_FLOW_WINDOW];
+
+        BuildingFlow(int buildingId, Building building) {
+            this.buildingId = buildingId;
+            this.building = building;
+            this.trackingSinceTick = (long) Vars.state.tick;
+        }
+    }
     private final String dataBaseUrl = System.getenv().getOrDefault(
             "PROBE_DATA_BASE", "http://127.0.0.1:" + DATA_PORT + "/data");
 
@@ -460,6 +496,10 @@ public class ProbeMod extends Mod {
         flowIn = null;
         flowOut = null;
         flowBucket = 0;
+        flowObservedBuckets = 0;
+        synchronized (buildingFlows) {
+            buildingFlows.clear();
+        }
         synchronized (mapSnapshots) {
             mapSnapshots.clear();
         }
@@ -496,6 +536,7 @@ public class ProbeMod extends Mod {
             captureMapSnapshot(tick);
         }
         sampleFlow();
+        sampleBuildingFlows();
 
         for (int i = 0; i < 50; i++) {
             Command command = queue.poll();
@@ -1087,23 +1128,28 @@ public class ProbeMod extends Mod {
                 for (int i = belt.len - 1; i >= 0; i--) {
                     if (belt.ids[i] != null) queue.add(belt.ids[i].name);
                 }
-                String blockedReason = "empty";
-                if (belt.len > 0) {
-                    Item head = belt.ids[belt.len - 1];
-                    if (belt.next == null) {
-                        blockedReason = "no_output";
-                    } else if (belt.next.team != belt.team) {
-                        blockedReason = "output_team";
-                    } else if (head != null && !belt.next.acceptItem(belt, head)) {
-                        blockedReason = "head_of_line:" + head.name;
-                    } else {
-                        blockedReason = "moving";
-                    }
-                }
                 result.put("queueLength", belt.len)
                         .put("queue", queue)
-                        .put("blockedReason", blockedReason);
+                        .put("blockedReason", conveyorBlockedReason(belt));
             }
+        }
+        if (building instanceof ItemBridge.ItemBridgeBuild bridge) {
+            Jval incoming = Jval.newArray();
+            for (int i = 0; i < bridge.incoming.size; i++) incoming.add(bridge.incoming.items[i]);
+            Jval bridgeJson = Jval.newObject()
+                    .put("link", bridge.link)
+                    .put("incoming", incoming)
+                    .put("transportTime", building.block instanceof ItemBridge itemBridge ? itemBridge.transportTime : 0f)
+                    .put("transportCounter", bridge.transportCounter)
+                    .put("warmup", bridge.warmup)
+                    .put("moved", bridge.moved)
+                    .put("wasMoved", bridge.wasMoved);
+            if (building.block instanceof BufferedItemBridge buffered) {
+                bridgeJson.put("bufferCapacity", buffered.bufferCapacity)
+                        .put("speed", buffered.speed)
+                        .put("displayedSpeed", buffered.displayedSpeed);
+            }
+            result.put("bridge", bridgeJson);
         }
         return result;
     }
@@ -2638,12 +2684,22 @@ public class ProbeMod extends Mod {
                 replyError(command, "no_assistant", "Assistant is not spawned");
                 return;
             }
-            String target = request.getString("target", "team");
-            if (!target.equals("team") && !target.equals("core")) {
-                replyError(command, "unsupported_target", "get_flow currently supports target=team|core");
+            int window = Math.max(1, Math.min(60, request.getInt("window", 5)));
+            Jval targetValue = request.get("target");
+            if (targetValue != null && targetValue.isObject()) {
+                Building targetBuilding = findBuilding(targetValue);
+                if (targetBuilding == null) {
+                    replyError(command, "target_not_found", "No visible target building");
+                    return;
+                }
+                reply(command, buildingFlowJson(registerBuildingFlow(targetBuilding), window));
                 return;
             }
-            int window = Math.max(1, Math.min(60, request.getInt("window", 5)));
+            String target = targetValue == null ? "team" : targetValue.asString();
+            if (!target.equals("team") && !target.equals("core")) {
+                replyError(command, "unsupported_target", "get_flow supports target=team|core or target:{x,y}|{buildingId}");
+                return;
+            }
             reply(command, flowJson(target, window));
             return;
         }
@@ -5465,6 +5521,7 @@ public class ProbeMod extends Mod {
             flowOut = new long[60][count];
             for (int i = 0; i < count; i++) flowLastAmounts[i] = assistant.team.items().get(Vars.content.item(i));
             flowLastTick = (long) Vars.state.tick;
+            flowObservedBuckets = 0;
             return;
         }
         long now = (long) Vars.state.tick;
@@ -5474,6 +5531,7 @@ public class ProbeMod extends Mod {
             flowBucket = (flowBucket + 1) % 60;
             java.util.Arrays.fill(flowIn[flowBucket], 0L);
             java.util.Arrays.fill(flowOut[flowBucket], 0L);
+            flowObservedBuckets = Math.min(60, flowObservedBuckets + 1);
             flowLastTick = now;
         }
         for (int i = 0; i < count; i++) {
@@ -5486,11 +5544,260 @@ public class ProbeMod extends Mod {
         }
     }
 
+    private void sampleBuildingFlows() {
+        if (assistant == null || Vars.state == null || !Vars.state.isGame()) return;
+        long now = (long) Vars.state.tick;
+        synchronized (buildingFlows) {
+            Iterator<Map.Entry<Integer, BuildingFlow>> iterator = buildingFlows.entrySet().iterator();
+            while (iterator.hasNext()) {
+                BuildingFlow flow = iterator.next().getValue();
+                Building building = flow.building;
+                if (building == null || building.dead || building.tile == null || building.block == null) {
+                    iterator.remove();
+                    continue;
+                }
+                if (!flow.initialized) {
+                    initializeBuildingFlow(flow, building, now);
+                    continue;
+                }
+                long elapsed = now - flow.lastTick;
+                if (elapsed >= 60) {
+                    long steps = elapsed / 60;
+                    if (steps >= BUILDING_FLOW_WINDOW) {
+                        for (int i = 0; i < BUILDING_FLOW_WINDOW; i++) {
+                            Arrays.fill(flow.itemIn[i], 0L);
+                            Arrays.fill(flow.itemOut[i], 0L);
+                        }
+                        Arrays.fill(flow.inserted, 0L);
+                        Arrays.fill(flow.delivered, 0L);
+                        flow.bucket = 0;
+                        flow.observedBuckets = 0;
+                    } else {
+                        for (int step = 0; step < (int) steps; step++) {
+                            flow.bucket = (flow.bucket + 1) % BUILDING_FLOW_WINDOW;
+                            Arrays.fill(flow.itemIn[flow.bucket], 0L);
+                            Arrays.fill(flow.itemOut[flow.bucket], 0L);
+                            flow.inserted[flow.bucket] = 0L;
+                            flow.delivered[flow.bucket] = 0L;
+                        }
+                        flow.observedBuckets = Math.min(BUILDING_FLOW_WINDOW, flow.observedBuckets + (int) steps);
+                    }
+                    flow.lastTick = now;
+                }
+                sampleBuildingFlow(flow, building);
+            }
+        }
+    }
+
+    private void initializeBuildingFlow(BuildingFlow flow, Building building, long now) {
+        int count = Vars.content.items().size;
+        flow.lastItems = new long[count];
+        flow.itemIn = new long[BUILDING_FLOW_WINDOW][count];
+        flow.itemOut = new long[BUILDING_FLOW_WINDOW][count];
+        ItemModule items = building.items;
+        for (int i = 0; i < count; i++) {
+            flow.lastItems[i] = items == null ? 0L : items.get(Vars.content.item(i));
+        }
+        if (building instanceof Conveyor.ConveyorBuild belt) {
+            copyConveyorQueue(flow, belt);
+            flow.initializedQueue = true;
+        }
+        flow.initialized = true;
+        flow.lastTick = now;
+        flow.observedBuckets = 0;
+    }
+
+    private void sampleBuildingFlow(BuildingFlow flow, Building building) {
+        ItemModule items = building.items;
+        if (items != null && flow.lastItems != null) {
+            int count = Math.min(items.length(), flow.lastItems.length);
+            for (int i = 0; i < count; i++) {
+                Item item = Vars.content.item(i);
+                long amount = items.get(item);
+                long delta = amount - flow.lastItems[i];
+                if (delta > 0) {
+                    flow.itemIn[flow.bucket][i] += delta;
+                } else if (delta < 0) {
+                    flow.itemOut[flow.bucket][i] -= delta;
+                }
+                flow.lastItems[i] = amount;
+            }
+        }
+        if (building instanceof Conveyor.ConveyorBuild belt) {
+            int len = Math.max(0, Math.min(belt.len, 3));
+            if (flow.initializedQueue) {
+                if (len > flow.previousQueueLength) {
+                    flow.inserted[flow.bucket] += len - flow.previousQueueLength;
+                } else if (len < flow.previousQueueLength) {
+                    flow.delivered[flow.bucket] += flow.previousQueueLength - len;
+                } else if (len > 0) {
+                    Item previousHead = flow.previousQueue[flow.previousQueueLength - 1];
+                    Item currentHead = belt.ids[len - 1];
+                    if (previousHead != currentHead) flow.delivered[flow.bucket]++;
+                    Item previousTail = flow.previousQueue[0];
+                    Item currentTail = belt.ids[0];
+                    if (previousTail != currentTail) flow.inserted[flow.bucket]++;
+                }
+            }
+            copyConveyorQueue(flow, belt);
+        }
+    }
+
+    private void copyConveyorQueue(BuildingFlow flow, Conveyor.ConveyorBuild belt) {
+        int len = Math.max(0, Math.min(belt.len, 3));
+        for (int i = 0; i < 3; i++) {
+            flow.previousQueue[i] = i < len ? belt.ids[i] : null;
+        }
+        flow.previousQueueLength = len;
+    }
+
+    private BuildingFlow registerBuildingFlow(Building building) {
+        synchronized (buildingFlows) {
+            BuildingFlow flow = buildingFlows.get(building.id);
+            if (flow == null || flow.building != building) {
+                flow = new BuildingFlow(building.id, building);
+                buildingFlows.put(building.id, flow);
+                while (buildingFlows.size() > BUILDING_FLOW_MAX_TARGETS) {
+                    Iterator<Map.Entry<Integer, BuildingFlow>> iterator = buildingFlows.entrySet().iterator();
+                    if (!iterator.hasNext()) break;
+                    Map.Entry<Integer, BuildingFlow> oldest = iterator.next();
+                    if (oldest.getValue() == flow) {
+                        // Do not evict the target just registered.
+                        if (!iterator.hasNext()) break;
+                        oldest = iterator.next();
+                    }
+                    iterator.remove();
+                }
+            }
+            flow.lastQueryTick = (long) Vars.state.tick;
+            return flow;
+        }
+    }
+
+    private long sumBuildingBuckets(long[][] values, int item, int windowSeconds, int currentBucket) {
+        long total = 0L;
+        for (int bucket = 0; bucket < windowSeconds; bucket++) {
+            total += values[(currentBucket - bucket + BUILDING_FLOW_WINDOW) % BUILDING_FLOW_WINDOW][item];
+        }
+        return total;
+    }
+
+    private Jval buildingFlowJson(BuildingFlow flow, int windowSeconds) {
+        Building building = flow.building;
+        int count = Vars.content.items().size;
+        int available = Math.min(windowSeconds, flow.observedBuckets);
+        int denominator = Math.max(1, available);
+        Jval result = Jval.newObject()
+                .put("target", Jval.newObject()
+                        .put("x", building.tile.x)
+                        .put("y", building.tile.y)
+                        .put("buildingId", building.id))
+                .put("block", building.block.name)
+                .put("windowSeconds", windowSeconds)
+                .put("samples", available)
+                .put("partial", available < windowSeconds)
+                .put("observedSeconds", available)
+                .put("trackingSinceTick", flow.trackingSinceTick)
+                .put("source", flow.initializedQueue ? "building-item-delta+conveyor-queue" : "building-item-delta")
+                .put("sampleIntervalTicks", 1)
+                .put("reliable", flow.initialized);
+
+        Jval items = Jval.newObject();
+        Jval acceptedIn = Jval.newObject();
+        Jval acceptedOut = Jval.newObject();
+        Jval net = Jval.newObject();
+        Jval saturated = Jval.newArray();
+        if (flow.initialized) {
+            int capacity = building.block.itemCapacity;
+            boolean capacityFull = capacity > 0 && building.items != null && building.items.total() >= capacity;
+            for (int i = 0; i < count; i++) {
+                Item item = Vars.content.item(i);
+                long in = sumBuildingBuckets(flow.itemIn, i, windowSeconds, flow.bucket);
+                long out = sumBuildingBuckets(flow.itemOut, i, windowSeconds, flow.bucket);
+                double inRate = in / (double) denominator;
+                double outRate = out / (double) denominator;
+                Jval entry = Jval.newObject()
+                        .put("in", inRate)
+                        .put("out", outRate)
+                        .put("net", inRate - outRate);
+                items.put(item.name, entry);
+                acceptedIn.put(item.name, inRate);
+                acceptedOut.put(item.name, outRate);
+                net.put(item.name, inRate - outRate);
+                if (capacityFull && building.items != null && building.items.get(item) > 0) {
+                    saturated.add(item.name);
+                }
+            }
+            result.put("capacityFull", capacityFull);
+        }
+        result.put("items", items)
+                .put("acceptedInPerSecond", acceptedIn)
+                .put("acceptedOutPerSecond", acceptedOut)
+                .put("netPerSecond", net)
+                .put("saturated", saturated);
+
+        if (building instanceof Conveyor.ConveyorBuild belt) {
+            long inserted = 0L, delivered = 0L;
+            for (int bucket = 0; bucket < windowSeconds; bucket++) {
+                int index = (flow.bucket - bucket + BUILDING_FLOW_WINDOW) % BUILDING_FLOW_WINDOW;
+                inserted += flow.inserted[index];
+                delivered += flow.delivered[index];
+            }
+            result.put("conveyor", Jval.newObject()
+                    .put("beltSpeed", belt.block instanceof Conveyor conveyor ? conveyor.displayedSpeed : 0f)
+                    .put("insertedPerSecond", inserted / (double) denominator)
+                    .put("deliveredPerSecond", delivered / (double) denominator)
+                    .put("queueLength", belt.len)
+                    .put("blockedReason", conveyorBlockedReason(belt)));
+        }
+        if (building instanceof Drill.DrillBuild drill) {
+            result.put("drill", Jval.newObject()
+                    .put("producedPerSecond", drill.lastDrillSpeed * 60f)
+                    .put("dominantItem", drill.dominantItem == null ? null : drill.dominantItem.name)
+                    .put("dominantItems", drill.dominantItems));
+        }
+        if (building instanceof ItemBridge.ItemBridgeBuild bridge) {
+            Jval bridgeJson = Jval.newObject()
+                    .put("link", bridge.link)
+                    .put("incoming", Jval.newArray())
+                    .put("transportTime", building.block instanceof ItemBridge itemBridge ? itemBridge.transportTime : 0f)
+                    .put("transportCounter", bridge.transportCounter)
+                    .put("warmup", bridge.warmup)
+                    .put("moved", bridge.moved)
+                    .put("wasMoved", bridge.wasMoved);
+            Jval incoming = Jval.newArray();
+            for (int i = 0; i < bridge.incoming.size; i++) {
+                incoming.add(bridge.incoming.items[i]);
+            }
+            bridgeJson.put("incoming", incoming);
+            if (building.block instanceof BufferedItemBridge buffered) {
+                bridgeJson.put("bufferCapacity", buffered.bufferCapacity)
+                        .put("speed", buffered.speed)
+                        .put("displayedSpeed", buffered.displayedSpeed);
+            }
+            result.put("bridge", bridgeJson);
+        }
+        return result;
+    }
+
+    private String conveyorBlockedReason(Conveyor.ConveyorBuild belt) {
+        if (belt.len <= 0) return "empty";
+        Item head = belt.ids[belt.len - 1];
+        if (belt.next == null) return "no_output";
+        if (belt.next.team != belt.team) return "output_team";
+        if (head != null && !belt.next.acceptItem(belt, head)) return "head_of_line:" + head.name;
+        return "moving";
+    }
+
     private Jval flowJson(String target, int windowSeconds) {
+        int available = Math.min(windowSeconds, flowObservedBuckets);
+        int denominator = Math.max(1, available);
         Jval result = Jval.newObject()
                 .put("target", target)
                 .put("windowSeconds", windowSeconds)
-                .put("samples", windowSeconds)
+                .put("samples", available)
+                .put("partial", available < windowSeconds)
+                .put("observedSeconds", available)
                 .put("source", "team-item-delta")
                 .put("reliable", flowIn != null);
         Jval items = Jval.newObject();
@@ -5514,8 +5821,8 @@ public class ProbeMod extends Mod {
         for (int i = 0; i < count; i++) {
             Item item = Vars.content.item(i);
             long amount = teamItems.get(item);
-            double inRate = in[i] / (double) windowSeconds;
-            double outRate = out[i] / (double) windowSeconds;
+            double inRate = in[i] / (double) denominator;
+            double outRate = out[i] / (double) denominator;
             items.put(item.name, Jval.newObject()
                     .put("in", inRate)
                     .put("out", outRate)
@@ -6967,9 +7274,11 @@ public class ProbeMod extends Mod {
                 "Read the assistant build/deconstruct queue, paused state, per-entry progress/blocked state, and visible construction sites. Clear only removes plans; it does not silently remove half-built ConstructBlocks.",
                 inputSchema(Jval.newObject(), Jval.newArray())));
         tools.add(tool("get_flow",
-                "Read team/core item in/out/net rates from a rolling window (1..60 seconds). This is sampled team-item movement; it is not a per-building exact transfer audit.",
+                "Read rolling item flow for team/core or a visible building target {x,y}|{buildingId}. Building targets expose accepted in/out, conveyor inserted/delivered and drill production; first call starts a per-target sampler, so partial=true until the requested window has been observed.",
                 inputSchema(Jval.newObject()
-                        .put("target", property("string").put("enum", Jval.newArray().add("team").add("core")))
+                        .put("target", Jval.newObject()
+                                .put("description", "team, core, or a visible building target {x,y}|{buildingId}")
+                                .put("type", Jval.newArray().add("string").add("object")))
                         .put("window", property("integer").put("minimum", 1).put("maximum", 60)),
                         Jval.newArray())));
         tools.add(tool("pause_queue",

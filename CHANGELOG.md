@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.7.0
+
+- `get_flow` now accepts a visible building target `{x,y}` / `{buildingId}`, with on-demand 60-second buckets, `samples/partial/observedSeconds`; team inventory delta is no longer presented as building throughput.
+- Building flow exposes accepted in/out/net; conveyors add `insertedPerSecond`/`deliveredPerSecond` queue transitions; drills expose `producedPerSecond`.
+- `get_tile.building` now includes bridge runtime fields (`link/incoming/transportTime/transportCounter/warmup/moved/wasMoved`) and buffered-bridge speed/capacity fields.
+- Docs clarify that native `ItemModule.getFlowRate` is a single-target short-window UI estimate; stacked bridges should be measured at the sink (item-void or an empty core-shard), not by summing `displayedSpeed`.
+
 ## 0.6.0
 
 - 新增 raw-v2 地图数据面：`MND2`，分层 `floor_id/overlay_id/block_id/team/flags/construction_target_id`；flags 含 solid/passable/synthetic/breakable/construction/discovered，施工 tile 可看目标方块。raw-v1 保留兼容。

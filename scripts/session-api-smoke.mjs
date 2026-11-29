@@ -193,6 +193,24 @@ const sensorTile = await call("/actions", {
 console.log("sensor tile", sensorTile.status, sensorTile.body?.entity?.kind, sensorTile.body?.building?.totalItems, sensorTile.body?.spawnZone?.known);
 if (sensorTile.status !== 200 || sensorTile.body?.entity?.kind !== "building" || sensorTile.body?.building?.totalItems === undefined
     || typeof sensorTile.body?.spawnZone?.known !== "boolean") process.exit(1);
+const coreFlow = await call("/actions", {
+  method: "POST",
+  headers: auth,
+  body: JSON.stringify({ kind: "get_flow", target: { x: Math.floor(core?.x ?? 0), y: Math.floor(core?.y ?? 0) }, window: 2 }),
+});
+console.log("building flow", coreFlow.status, coreFlow.body?.block, coreFlow.body?.samples, coreFlow.body?.partial, coreFlow.body?.acceptedInPerSecond ? "acceptedIn" : "missing");
+if (coreFlow.status !== 200 || coreFlow.body?.block !== "core-shard" || typeof coreFlow.body?.partial !== "boolean"
+    || !coreFlow.body?.acceptedInPerSecond) process.exit(1);
+await new Promise((resolve) => setTimeout(resolve, 2300));
+const coreFlowLater = await call("/actions", {
+  method: "POST",
+  headers: auth,
+  body: JSON.stringify({ kind: "get_flow", target: { x: Math.floor(core?.x ?? 0), y: Math.floor(core?.y ?? 0) }, window: 2 }),
+});
+console.log("building flow later", coreFlowLater.status, coreFlowLater.body?.samples, coreFlowLater.body?.partial);
+if (coreFlowLater.status !== 200 || !(coreFlowLater.body?.samples >= 1)
+    || coreFlowLater.body?.partial !== (coreFlowLater.body.samples < 2)) process.exit(1);
+
 const spawnPoints = await call("/actions", {
   method: "POST",
   headers: auth,
