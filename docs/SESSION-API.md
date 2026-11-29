@@ -217,6 +217,7 @@ GET  /content?type=blocks|items|units|liquids&query=&limit=
 - AI 也可以显式 `pause`/`resume`，但受 `Rules.pauseDisabled` 约束
 - 除 `resume` 外，`paused=true` 时写动作返回 `game_paused`
 - `gameOver=true` 时写动作返回 `game_over`；本局生命周期结束，需玩家重新加载世界；session 进程和 token 仍在，但不会自动 restart
+- **范围拍板**：session API 只在当前单局内工作；不提供 `restart`/`new_session`/世界加载保存/地图选择，跨局自动化不属于本工具权限
 - `pause`/`resume` 都必须绕过暂停写门控；否则无法恢复
 - 暂停期间不自动重生，running op 不会补帧
 

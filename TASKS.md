@@ -189,6 +189,7 @@
 - [x] session `/actions` 按 35 个 `/tools` 名字白名单；内部 debug op 只能走本地 probe token，`get_capabilities` 实测 403
 - [x] session `build_plan` 展开为 `build`/`deconstruct`，不再返回 Unknown op
 - [x] world reload：保留 sessionToken；bootstrap 每次 world load 无条件轮换，旧 bootstrap 失效；新 token 写入 discovery/游戏内 prompt；启动时在端口解析后重写 discovery
+- [x] 单局权限边界：session API 不提供 restart/new_session/world load/save/map selection/loadout；gameOver 后由玩家重新加载世界，不扩大 agent 权力
 - [x] build/build_plan 不再把“已入队”当“已落地”：campaign 未解锁返回 `block_locked`，build op 运行到目标 tile 出现；计划被引擎丢弃 `build_dropped`；Ground Zero fixture 显式 unlock
 - [x] 动作状态一致性审计：`deconstruct`/`repair`/`mine` 不再假成功；`configure` 回读；`stop`/`cancel` 清理全部目标；助手换体/死亡旧 op 失败 `assistant_gone`；`command_units` 目标不存在失败
 - [x] HTTP 会话入口加固：`/context` query 白名单、`/mcp` tools/call 白名单、`build_plan` MCP 路径；畸形请求 400、socket 关闭、accept 异常继续、连接上限/header 上限、chunked 拒绝
