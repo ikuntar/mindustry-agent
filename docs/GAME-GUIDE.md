@@ -141,6 +141,11 @@ Serpulo 常见物品：
 - 质量驱动器（mass driver）：远距离投送物品，需要电力/瞄准。
 - 管道、液体路由器、液体罐、泵：液体运输。
 
+`get_tile.building` 对传送带返回 `beltSpeed` / `itemsPerSecond`，以及
+`queueLength`、`queue`（队首在前）和 `blockedReason`（`empty`、`moving`、
+`no_output`、`output_team`、`head_of_line:<item>`）。`/content` 的传送带
+`parameters.itemsPerSecond` 是静态带速；实际运输还受路线、队列和下游接货影响。
+
 传送带和管道有方向；建造时 rotation 必须正确。Serpulo 的 rotation 顺序是
 顺时针：`0=东，1=南，2=西，3=北`。如果传送带方向反了，整条生产线会反压，
 表现为工厂缺料、核心不增长。

@@ -171,6 +171,7 @@ freeCapacity` 是总容量。旧版本把 `getBatteryCapacity()` 的“剩余可
 ```text
 { modeName, fog, staticFog, mission, waveTimer, waveSending, waves, winWave,
   buildSpeedMultiplier, deconstructRefundMultiplier, buildCostMultiplier,
+  infiniteResources, teamInfiniteResources, buildCostCharged, instantBuild,
   blockHealthMultiplier, unitBuildSpeedMultiplier,
   dropZoneRadius, enemyCoreBuildRadius, polygonCoreProtection,
   objectives[], objectiveFlags[], researched[],
@@ -178,6 +179,8 @@ freeCapacity` 是总容量。旧版本把 `getBatteryCapacity()` 的“剩余可
 ```
 
 `fog/staticFog` 是只读规则；`wasCaptured` 是战役区域状态。
+`infiniteResources` 是全局沙盒规则，`teamInfiniteResources` 是助手队伍规则；
+只要任一为 true，建造不扣库存，`buildCostCharged=false`。
 `dropZoneRadius` 是出生/空投区半径，`enemyCoreBuildRadius` 是敌方核心禁止建造半径；
 `polygonCoreProtection=true` 时实际约束可能是最近核心保护，需用 `get_tile` 预检。
 campaign 占领不一定置 `won=true`，优先看 `captured` / `sector.wasCaptured`。
@@ -193,7 +196,9 @@ campaign 占领不一定置 `won=true`，优先看 `captured` / `sector.wasCaptu
   canPlace?, placeReason?,
   spawnZone?: { known, radius, inside, distance, nearestSpawn?, note? },
   health?, maxHealth?, rotation?, efficiency?, progress?, warmup?, enabled?,
-  items?, liquidItems?: [{liquid,amount,capacity}], ammoTotal?, powerNetId?, config?
+  items?, liquidItems?: [{liquid,amount,capacity}], ammoTotal?, powerNetId?, config?,
+  building?: {...}, // 见 4.0
+  beltSpeed?, itemsPerSecond?, queueLength?, queue?: string[], blockedReason?
 }
 ```
 
@@ -258,6 +263,7 @@ building: {
   id, block, team, x, y, tileX, tileY, size,
   health, maxHealth, rotation, solid, dead, rangeTiles, flag?,
   lastDrillSpeedPerSecond?, dominantItem?, dominantItems?,
+  beltSpeed?, itemsPerSecond?, queueLength?, queue?, blockedReason?,
   totalItems, firstItem?, items?, totalLiquids, liquidItems?, totalPower,
   itemCapacity, liquidCapacity, powerCapacity,
   powerNetIn, powerNetOut, powerNetStored, powerNetCapacity,
@@ -417,7 +423,7 @@ truncated: {blocks,units,items,liquids}   // limit>0 且 counts>returned
   `parameters`，不返回任意 `StatValue` 的完整结构；需要精确运行态时，优先读
   `get_tile`、`/capabilities` 和 `get_content.parameters`。
 
-`blocks[]` 额外有 `size,health,requirements,researched,researchCost`；
+`blocks[]` 额外有 `size,health,armor,requirements,researched,researchCost`；`parameters` 还含 `category/buildVisibility/buildCostMultiplier/breakable/alwaysReplace/solid/rotate/update`。
 `units[]` 额外有 `health,flying,playerControllable,researched,researchCost`。
 
 `items[]` 额外有 `parameters`：
@@ -466,7 +472,10 @@ parameters: {
   turret?: { maxAmmo, ammoPerShot, reloadTicks, range, minRange, targetAir, targetGround,
              ammoTypes?: [{item?,liquid?,ammoMultiplier,ammoPerItem,reloadMultiplier,rangeChange,
                            damage,splashDamage,lifetime,speed,collidesAir,collidesGround,bullet}] },
-  beltSpeed?, itemsPerSecond?; // conveyor 带速
+  beltSpeed?, itemsPerSecond?; // conveyor 带速（game core database 的 itemsMoved）
+  category?, buildVisibility?, buildCostMultiplier?, breakable?, alwaysReplace?,
+  solid?, rotate?, update?,
+  abilities?: string[]; // unit abilities
   power?: { usagePerTick, usePerSecond, capacity, buffered },
   powerProductionPerSecond?,
   craftTimeTicks?, craftsPerSecond?,
@@ -587,7 +596,8 @@ insufficient_resources, invalid_placement, out_of_range, success
 
 `build_plan` 返回 `{status, data:{results[]}, paused, allowPartial, opId?}`；
 逐块结果可能是 `{ok, x, y, block, data, warnings?}` 或
-`{ok:false,error:{code,message}}`。目标格已有同种方块会返回
+`{ok:false,error:{code,message}}`。成功项的 `data.costCharged` 表示实际是否扣库存；
+沙盒/`infiniteResources` 下为 false，不能靠库存差反推建造是否成功。目标格已有同种方块会返回
 `{ok:true,built:true,alreadyPresent:true}`，这是幂等成功，不是重复建造失败。
 `ItemBridge`（bridge-conveyor）可用 `length`（tile）生成跨格配置；回读 `get_tile.config`。传送带成功项可能有 `warnings[]`，例如
 `output_blocked`、`output_faces_air`、`output_faces_back`、`output_out_of_bounds`；
@@ -648,7 +658,8 @@ HTTP 层：
 能力不足返回 `cannot_build`/`cannot_repair`/`not_configurable`/`block_locked`；`repair` 只在 `UnitType.canHeal` 身体上可用，Alpha/Beta/Gamma builder body 返回 `cannot_repair`；距离错误为 `out_of_range`。
 `withdraw` 细分为 `target_not_found`/`item_not_found`/`hand_busy`/`hand_full`/`out_of_range`；
 `deposit` 细分为 `target_not_found`/`item_not_carried`/`receiver_rejects`/`out_of_range`。
-错误 JSON 形状是 `{code,message}`，但 HTTP 层的 401/403/413 可能是纯文本。
+401 现在返回 JSON：`{code:"session_expired"|"unauthorized", message, bootstrapRequired}`；
+403/413 仍可能是纯文本。
 
 ## 9. 枚举速查
 

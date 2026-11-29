@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.4.6
+
+- 401 响应改为 JSON `{code,message,bootstrapRequired}`。
+- `get_context.rules` 增加 `infiniteResources/teamInfiniteResources/buildCostCharged/instantBuild`；建造结果增加 `data.costCharged`。
+- `get_tile.building` 传送带增加 `beltSpeed/itemsPerSecond/queueLength/queue/blockedReason`。
+- `/content` 增加方块 `armor/category/buildVisibility` 等字段和单位 `abilities`。
+
 ## 0.4.5
 
 - 区分游戏内“核心数据库”显示值与运行时值：新增 `coreDatabaseBoost`（显示值，机械钻 2.56、爆破钻 3.24）、`runtimeSpeedMultiplier`（实际更新倍率，1.6/1.8）。

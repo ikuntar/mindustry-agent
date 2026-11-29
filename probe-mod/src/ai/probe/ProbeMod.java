@@ -153,7 +153,7 @@ public class ProbeMod extends Mod {
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     private static final int MAP_CHUNK_SIZE = 32;
     private static final int PROTOCOL_VERSION = 1;
-    private static final String VERSION = "0.4.5";
+    private static final String VERSION = "0.4.6";
     private static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;
@@ -1024,6 +1024,32 @@ public class ProbeMod extends Mod {
                     .put("dominantItem", drill.dominantItem == null ? null : drill.dominantItem.name)
                     .put("dominantItems", drill.dominantItems);
         }
+        if (building.block instanceof Conveyor conveyor) {
+            result.put("beltSpeed", conveyor.displayedSpeed)
+                    .put("itemsPerSecond", conveyor.displayedSpeed);
+            if (building instanceof Conveyor.ConveyorBuild belt) {
+                Jval queue = Jval.newArray();
+                for (int i = belt.len - 1; i >= 0; i--) {
+                    if (belt.ids[i] != null) queue.add(belt.ids[i].name);
+                }
+                String blockedReason = "empty";
+                if (belt.len > 0) {
+                    Item head = belt.ids[belt.len - 1];
+                    if (belt.next == null) {
+                        blockedReason = "no_output";
+                    } else if (belt.next.team != belt.team) {
+                        blockedReason = "output_team";
+                    } else if (head != null && !belt.next.acceptItem(belt, head)) {
+                        blockedReason = "head_of_line:" + head.name;
+                    } else {
+                        blockedReason = "moving";
+                    }
+                }
+                result.put("queueLength", belt.len)
+                        .put("queue", queue)
+                        .put("blockedReason", blockedReason);
+            }
+        }
         return result;
     }
 
@@ -1585,6 +1611,7 @@ public class ProbeMod extends Mod {
                             .put("id", block.id)
                             .put("size", block.size)
                             .put("health", block.health)
+                            .put("armor", block.armor)
                             .put("requirements", requirements)
                             .put("researched", block.unlockedNowHost())
                             .put("researchCost", blockResearch)
@@ -3607,18 +3634,22 @@ public class ProbeMod extends Mod {
                 replyError(command, "block_locked", "Block " + blockName + " is not unlocked in this campaign");
                 return;
             }
-            if (block.requirements.length > 0 && !team.items().has(block.requirements)) {
+            boolean infiniteResources = Vars.state.rules.infiniteResources
+                    || team.rules().infiniteResources;
+            if (!infiniteResources && block.requirements.length > 0) {
                 StringBuilder missing = new StringBuilder();
                 for (ItemStack stack : block.requirements) {
-                    int need = (int) Math.ceil(stack.amount * block.buildCostMultiplier);
+                    int need = (int) Math.ceil(stack.amount * Vars.state.rules.buildCostMultiplier);
                     int have = team.items().get(stack.item);
                     if (have < need) {
                         if (missing.length() > 0) missing.append(", ");
                         missing.append(stack.item.name).append(" ").append(have).append("/").append(need);
                     }
                 }
-                replyError(command, "insufficient_resources", "Missing " + missing);
-                return;
+                if (missing.length() > 0) {
+                    replyError(command, "insufficient_resources", "Missing " + missing);
+                    return;
+                }
             }
 
             // Queue a real BuildPlan; BuilderComp will call Build.beginPlace and
@@ -3652,6 +3683,9 @@ public class ProbeMod extends Mod {
                     .put("x", x)
                     .put("y", y)
                     .put("queued", true)
+                    .put("costCharged", !infiniteResources)
+                    .put("infiniteResources", infiniteResources)
+                    .put("buildCostMultiplier", Vars.state.rules.buildCostMultiplier)
                     .put("replaced", previousBlock != null)
                     .put("previousBlock", previousBlock == null ? "" : previousBlock.name);
             reply(command, result.toJson());
@@ -3824,6 +3858,14 @@ public class ProbeMod extends Mod {
     private Jval blockParameters(Block block) {
         Jval result = Jval.newObject()
                 .put("role", blockRole(block))
+                .put("category", block.category == null ? "" : block.category.name())
+                .put("buildVisibility", block.buildVisibility != null && block.buildVisibility.visible())
+                .put("buildCostMultiplier", block.buildCostMultiplier)
+                .put("breakable", block.breakable)
+                .put("alwaysReplace", block.alwaysReplace)
+                .put("solid", block.solid)
+                .put("rotate", block.rotate)
+                .put("update", block.update)
                 .put("functional", blockFunctionalJson(block))
                 .put("buildTimeTicks", block.buildTime)
                 .put("itemCapacity", block.itemCapacity);
@@ -4046,8 +4088,15 @@ public class ProbeMod extends Mod {
             }
             weapons.add(entry);
         }
+        Jval abilities = Jval.newArray();
+        for (var ability : type.abilities) {
+            if (ability != null) abilities.add(ability.getClass().getSimpleName());
+        }
         return Jval.newObject()
                 .put("weapons", weapons)
+                .put("abilities", abilities)
+                .put("flying", type.flying)
+                .put("playerControllable", type.playerControllable)
                 .put("health", type.health)
                 .put("armor", type.armor)
                 .put("speed", type.speed)
@@ -4802,6 +4851,10 @@ public class ProbeMod extends Mod {
                 .put("buildSpeedMultiplier", rules.buildSpeedMultiplier)
                 .put("deconstructRefundMultiplier", rules.deconstructRefundMultiplier)
                 .put("buildCostMultiplier", rules.buildCostMultiplier)
+                .put("infiniteResources", rules.infiniteResources)
+                .put("teamInfiniteResources", assistant != null && assistant.team.rules().infiniteResources)
+                .put("buildCostCharged", !rules.infiniteResources && !(assistant != null && assistant.team.rules().infiniteResources))
+                .put("instantBuild", rules.instantBuild)
                 .put("blockHealthMultiplier", rules.blockHealthMultiplier)
                 .put("unitBuildSpeedMultiplier", rules.unitBuildSpeedMultiplier)
                 .put("dropZoneRadius", tileOf(rules.dropZoneRadius))
@@ -5278,7 +5331,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 long now = System.currentTimeMillis();
@@ -5304,7 +5357,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 Jval index = Jval.newObject()
@@ -5344,7 +5397,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!readOnlyAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 String guide = guideFor(exchange);
@@ -5368,7 +5421,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 String doc = path.substring("/docs/".length());
@@ -5391,7 +5444,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 Jval request = Jval.newObject().put("op", "get_capabilities").put("token", token);
@@ -5404,7 +5457,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 Jval request = Jval.newObject().put("op", "get_content").put("token", token);
@@ -5440,7 +5493,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 String body = readSmallBody(exchange);
@@ -5469,7 +5522,7 @@ public class ProbeMod extends Mod {
                     return;
                 }
                 if (!readOnlyAuthorized(exchange)) {
-                    sendText(exchange, 401, "unauthorized", "text/plain", false);
+                    sendUnauthorized(exchange);
                     return;
                 }
                 String json = toolsJson().toString(Jval.Jformat.plain);
@@ -5484,7 +5537,7 @@ public class ProbeMod extends Mod {
                 }
                 synchronized (this) {
                     if (sessionBootstrapUsed || !sessionBootstrapToken.equals(sessionBearer(exchange))) {
-                        sendText(exchange, 401, "unauthorized", "text/plain", false);
+                        sendUnauthorized(exchange);
                         return;
                     }
                     if (!Vars.state.isGame()) {
@@ -5515,7 +5568,7 @@ public class ProbeMod extends Mod {
             }
 
             if (!sessionAuthorized(exchange)) {
-                sendText(exchange, 401, "unauthorized", "text/plain", false);
+                sendUnauthorized(exchange);
                 return;
             }
 
@@ -5696,7 +5749,7 @@ public class ProbeMod extends Mod {
                 return;
             }
             if (!sessionAuthorized(exchange)) {
-                sendText(exchange, 401, "unauthorized", "text/plain", false);
+                sendUnauthorized(exchange);
                 return;
             }
             String body = readSmallBody(exchange);
@@ -6757,7 +6810,7 @@ public class ProbeMod extends Mod {
             String auth = exchange.getRequestHeaders().getFirst("Authorization");
             boolean dataAuth = ("Bearer " + dataToken).equals(auth);
             if (!dataAuth) {
-                sendText(exchange, 401, "unauthorized", "text/plain", false);
+                sendUnauthorized(exchange);
                 return;
             }
             if (System.currentTimeMillis() > dataTokenExpires) {
@@ -6951,6 +7004,16 @@ public class ProbeMod extends Mod {
 
     private void sendText(HttpExchange exchange, int status, String text, String contentType, boolean head) {
         sendBytes(exchange, status, text.getBytes(StandardCharsets.UTF_8), contentType, null, head);
+    }
+
+    private void sendUnauthorized(HttpExchange exchange) {
+        String supplied = sessionBearer(exchange);
+        boolean hadToken = supplied != null && !supplied.isEmpty();
+        Jval body = Jval.newObject()
+                .put("code", hadToken ? "session_expired" : "unauthorized")
+                .put("message", hadToken ? "Session token is missing, expired, or invalid" : "Authorization is required")
+                .put("bootstrapRequired", sessionBootstrapToken != null && !sessionBootstrapToken.isEmpty());
+        sendText(exchange, 401, body.toString(Jval.Jformat.plain), "application/json", false);
     }
 
     private void sendBytes(HttpExchange exchange, int status, byte[] bytes, String contentType, String etag, boolean head) {
