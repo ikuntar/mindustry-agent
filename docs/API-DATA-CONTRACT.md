@@ -256,7 +256,8 @@ unit: {
 
 building: {
   id, block, team, x, y, tileX, tileY, size,
-  health, maxHealth, rotation, solid, dead, rangeTiles,
+  health, maxHealth, rotation, solid, dead, rangeTiles, flag?,
+  lastDrillSpeedPerSecond?, dominantItem?, dominantItems?,
   totalItems, firstItem?, items?, totalLiquids, liquidItems?, totalPower,
   itemCapacity, liquidCapacity, powerCapacity,
   powerNetIn, powerNetOut, powerNetStored, powerNetCapacity,
@@ -451,6 +452,7 @@ parameters: {
   functional: { hasItems, hasLiquids, hasPower, consumesPower, outputsPower,
                 requiresOre, requiresLiquidFloor, configurable },
   buildTimeTicks, itemCapacity, coverageTiles?, boostMultiplier?,
+  runtimeSpeedMultiplier?, coreDatabaseBoost?,
   inputs?: [{item?,liquid?,amount,amountPerSecond?,optional,booster}], // item amount=配方用量, liquid amount=每 tick 用量
   outputs?: [{item,amount,chance?,weight?}], // chance/weight 目前用于 Separator 类随机产出
   liquidOutputs?: [{liquid,amount,perSecond}],
@@ -458,7 +460,8 @@ parameters: {
   blockedItems?: string[],
   drillSpeeds?: [{floor,item,hardness,drillTier,drillTimeTicks,speedMultiplier,
                   secondsPerItem,itemsPerSecond,coverageTiles,boostMultiplier,
-                  liquidBoostIntensity,presentInWorld}],
+                  runtimeSpeedMultiplier,coreDatabaseBoost,liquidBoostIntensity,
+                  presentInWorld}],
   pumpAmountPerTick?: number, liquidPerSecond?: number, liquidSource?: string,
   turret?: { maxAmmo, ammoPerShot, reloadTicks, range, minRange, targetAir, targetGround,
              ammoTypes?: [{item?,liquid?,ammoMultiplier,ammoPerItem,reloadMultiplier,rangeChange,
@@ -483,9 +486,13 @@ parameters: {
 - `outputs` 是 `[{item,amount}]`；`drillTimeTicks` 不等于实际秒数，实际钻孔速度还受
   `hardnessDrillMultiplier`、矿物硬度、覆盖格数、液体/加速影响。
 - `pumpAmountPerTick` / `liquidPerSecond` 只对泵类方块出现。
-- `boostMultiplier` / `liquidBoostIntensity` 是钻头的液体增益上限；实际每秒产量
-  还要乘当前覆盖矿格数和 `optionalEfficiency`，所以不能把 `boostMultiplier` 直接
-  当作最终产量倍率。
+- `liquidBoostIntensity` / `runtimeSpeedMultiplier` / `boostMultiplier` 是钻头
+  `Drill.update` 实际使用的液体速度倍率；实际每秒产量还要乘当前覆盖矿格数和
+  `optionalEfficiency`。
+- `coreDatabaseBoost` 是游戏内核心数据库 `Stats` 页显示的值。`Drill.setStats`
+  把它显示为 `liquidBoostIntensity * liquidBoostIntensity`，所以机械钻显示
+  `1.6² = 2.56`、爆破钻显示 `1.8² = 3.24`；这不是 `Drill.update` 的实际倍率。
+  API 同时返回两者，避免把 UI 数字当成运行时速度。
 - `plans` 对 `UnitFactory`/`UnitAssembler` 是生产方案；`upgrades` 对
   `Reconstructor` 是升级对。
 

@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.4.5
+
+- 区分游戏内“核心数据库”显示值与运行时值：新增 `coreDatabaseBoost`（显示值，机械钻 2.56、爆破钻 3.24）、`runtimeSpeedMultiplier`（实际更新倍率，1.6/1.8）。
+- 钻头运行时增加 `lastDrillSpeedPerSecond`、`dominantItem`、`dominantItems`。
+
 ## 0.4.4
 
 - `get_tile.building` / `query_area detail:full` 补齐建筑运行时字段：位置、尺寸、
