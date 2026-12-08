@@ -1377,7 +1377,7 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if (isDebugOp(op) && !DEBUG_OPS) {
+        if (OpRegistry.isDebug(op) && !DEBUG_OPS) {
             replyError(command, "debug_disabled",
                     "Debug ops are disabled by default; set PROBE_ENABLE_DEBUG_OPS=1 only for test fixtures");
             return;
@@ -1440,7 +1440,7 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if (requireWriter && !isReadOnlyOp(op) && !"set_writes_enabled".equals(op)) {
+        if (requireWriter && !OpRegistry.isReadOnly(op) && !"set_writes_enabled".equals(op)) {
             String supplied = request.getString("writerToken", "");
             if (writerToken.isEmpty() || !writerToken.equals(supplied) || System.currentTimeMillis() >= writerExpires) {
                 replyError(command, "writer_required", "A writer lease is required for this operation");
@@ -1448,7 +1448,7 @@ public class ProbeMod extends Mod {
             }
         }
 
-        if (opNeedsCapacity(op)) {
+        if (OpRegistry.needsCapacity(op)) {
             pruneOps();
             if (ops.size() >= MAX_OPS) {
                 replyError(command, "op_capacity", "Too many live game operations");
@@ -1507,7 +1507,7 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if (!writesEnabled && !isReadOnlyOp(op)) {
+        if (!writesEnabled && !OpRegistry.isReadOnly(op)) {
             replyError(command, "writes_disabled", "Probe writes are disabled");
             return;
         }
@@ -1541,12 +1541,12 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if (Vars.state.isGame() && Vars.state.gameOver && !isReadOnlyOp(op) && !"resume".equals(op)) {
+        if (Vars.state.isGame() && Vars.state.gameOver && !OpRegistry.isReadOnly(op) && !"resume".equals(op)) {
             replyError(command, "game_over", "The current game is over; reload the map to start a new session");
             return;
         }
 
-        if (pausedState && !isReadOnlyOp(op) && !"resume".equals(op)) {
+        if (pausedState && !OpRegistry.isReadOnly(op) && !"resume".equals(op)) {
             replyError(command, "game_paused", "Game is paused");
             return;
         }
@@ -4556,21 +4556,6 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private boolean opNeedsCapacity(String op) {
-        switch (op) {
-            case "move_to":
-            case "attack":
-            case "mine":
-            case "build":
-            case "deconstruct":
-            case "repair":
-            case "follow":
-                return true;
-            default:
-                return false;
-        }
-    }
-
     private Team viewerTeam() {
         if (assistant != null) return assistant.team;
         return Vars.state.rules == null ? null : Vars.state.rules.defaultTeam;
@@ -4606,63 +4591,6 @@ public class ProbeMod extends Mod {
         Team team = viewerTeam();
         if (team == null) return false;
         return building.team == team || !building.inFogTo(team);
-    }
-
-    private boolean isReadOnlyOp(String op) {
-        switch (op) {
-            case "hello":
-            case "ping":
-            case "get_context":
-            case "get_capabilities":
-            case "get_content":
-            case "get_map_manifest":
-            case "get_events":
-            case "get_tile":
-            case "get_area":
-            case "get_unit":
-            case "get_spawns":
-            case "list_unit_types":
-            case "query_area":
-            case "get_queue":
-            case "get_flow":
-            case "get_action_result":
-            case "get_action_log":
-            case "get_config_schema":
-            case "get_tech_tree":
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private boolean isDebugOp(String op) {
-        switch (op) {
-            case "set_require_writer":
-            case "set_writes_enabled":
-            case "set_paused":
-            case "get_build_state":
-            case "spawn_ally":
-            case "set_type_player_controllable":
-            case "set_possession_allowed":
-            case "set_pause_disabled":
-            case "start_wave":
-            case "set_core_items":
-            case "give":
-            case "remove_unit":
-            case "kill_assistant":
-            case "set_health":
-            case "destroy_core":
-            case "spawn_ally_building":
-            case "spawn_enemy_building":
-            case "spawn_ally_core":
-            case "set_floor":
-            case "damage_building":
-            case "emit_event":
-            case "spawn_enemy":
-                return true;
-            default:
-                return false;
-        }
     }
 
     private void controlBuildingAttack(Command command, Jval request) {
@@ -6245,7 +6173,7 @@ public class ProbeMod extends Mod {
                     sendUnauthorized(exchange);
                     return;
                 }
-                String json = toolsJson().toString(Jval.Jformat.plain);
+                String json = OpRegistry.toolsJson().toString(Jval.Jformat.plain);
                 String etag = "\"sha256:" + guideHash(json) + "\"";
                 sendBytes(exchange, 200, json.getBytes(StandardCharsets.UTF_8), "application/json", etag, "HEAD".equals(method), false);
                 return;
@@ -6390,7 +6318,7 @@ public class ProbeMod extends Mod {
                     request.put("op", kind.asString());
                 }
                 String sessionOp = request.getString("op", "");
-                if (!sessionActionAllowed(sessionOp)) {
+                if (!OpRegistry.sessionAllowed(sessionOp)) {
                     sendText(exchange, 403, Jval.newObject()
                             .put("code", "forbidden")
                             .put("message", "Op is not exposed through the session API")
@@ -6511,7 +6439,7 @@ public class ProbeMod extends Mod {
                         .put("instructions", gameGuide());
                 response.put("result", result);
             } else if ("tools/list".equals(method)) {
-                response.put("result", Jval.newObject().put("tools", toolsJson().get("tools")));
+                response.put("result", Jval.newObject().put("tools", OpRegistry.toolsJson().get("tools")));
             } else if ("resources/list".equals(method)) {
                 response.put("result", Jval.newObject().put("resources", Jval.newArray().add(
                         Jval.newObject()
@@ -6554,7 +6482,7 @@ public class ProbeMod extends Mod {
                 Jval arguments = params == null ? null : params.get("arguments");
                 if (name.isEmpty()) {
                     response.put("error", Jval.newObject().put("code", -32602).put("message", "missing tool name"));
-                } else if (!sessionActionAllowed(name)) {
+                } else if (!OpRegistry.sessionAllowed(name)) {
                     response.put("error", Jval.newObject().put("code", -32602).put("message", "tool is not exposed through the session API: " + name));
                 } else {
                     if ("build_plan".equals(name)) {
@@ -6741,54 +6669,6 @@ public class ProbeMod extends Mod {
             case "includeEnemies":
             case "maxUnits":
             case "maxBytes":
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private boolean sessionActionAllowed(String op) {
-        switch (op) {
-            case "get_context":
-            case "get_area":
-            case "get_tile":
-            case "get_spawns":
-            case "query_area":
-            case "get_unit":
-            case "list_unit_types":
-            case "move_to":
-            case "attack":
-            case "mine":
-            case "build_plan":
-            case "withdraw":
-            case "deposit":
-            case "configure":
-            case "research":
-            case "deconstruct":
-            case "repair":
-            case "set_stance":
-            case "release":
-            case "follow":
-            case "get_action_result":
-            case "cancel":
-            case "stop":
-            case "possess":
-            case "respawn":
-            case "pause":
-            case "resume":
-            case "command_units":
-            case "control_building":
-            case "release_building":
-            case "get_config_schema":
-            case "get_tech_tree":
-            case "boost":
-            case "pickup_payload":
-            case "drop_payload":
-            case "get_queue":
-            case "get_flow":
-            case "pause_queue":
-            case "resume_queue":
-            case "clear_queue":
                 return true;
             default:
                 return false;
@@ -7082,24 +6962,6 @@ public class ProbeMod extends Mod {
                 + "dataToken: expires after 1h by default; GET /data returns 410 after expiry; rotate with POST /session/data-token.\n";
     }
 
-    private Jval property(String type) {
-        return Jval.newObject().put("type", type);
-    }
-
-    private Jval inputSchema(Jval properties, Jval required) {
-        return Jval.newObject()
-                .put("type", "object")
-                .put("properties", properties)
-                .put("required", required);
-    }
-
-    private Jval tool(String name, String description, Jval schema) {
-        return Jval.newObject()
-                .put("name", name)
-                .put("description", description)
-                .put("inputSchema", schema);
-    }
-
     private Jval promptsJson() {
         return Jval.newArray()
                 .add(Jval.newObject()
@@ -7150,317 +7012,6 @@ public class ProbeMod extends Mod {
                     + gameGuide();
         }
         return null;
-    }
-
-    private Jval toolsJson() {
-        Jval target = Jval.newObject()
-                .put("type", "object")
-                .put("properties", Jval.newObject()
-                        .put("unitId", property("integer"))
-                        .put("buildingId", property("integer"))
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y")));
-        Jval transfer = Jval.newObject()
-                .put("type", "object")
-                .put("properties", Jval.newObject()
-                        .put("buildingId", property("integer"))
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y")));
-        Jval tools = Jval.newArray();
-        tools.add(tool("get_context",
-                "Read a compact game context. All coordinates are tile units; radius is tiles.",
-                inputSchema(Jval.newObject()
-                        .put("detail", property("string").put("enum", Jval.newArray().add("summary").add("full")))
-                        .put("radius", property("number").put("description", "radius in tiles"))
-                        .put("since", property("integer"))
-                        .put("includeEnemies", property("boolean"))
-                        .put("maxUnits", property("integer").put("maximum", 64))
-                        .put("maxBytes", property("integer").put("maximum", 65536)),
-                        Jval.newArray())));
-        tools.add(tool("get_area",
-                "Read a bounded window around tile coordinates; radius, x/y, returned tiles and coverage.next are all tile units. maxTiles truncates row-major and coverage.next gives the first unreturned tile. Pass cursor={x,y} in tile coordinates from coverage.next to resume without skipping earlier cells.",
-                inputSchema(Jval.newObject()
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y"))
-                        .put("radius", property("number").put("maximum", 24))
-                        .put("maxTiles", property("integer").put("maximum", 512))
-                        .put("cursor", Jval.newObject()
-                                .put("type", "object")
-                                .put("properties", Jval.newObject()
-                                        .put("x", property("integer").put("description", "tile x"))
-                                        .put("y", property("integer").put("description", "tile y")))),
-                        Jval.newArray().add("x").add("y").add("radius"))));
-        tools.add(tool("get_tile",
-                "Read one tile in tile coordinates, including terrain/floor/liquid, block, team, drop, health, rotation, items, config, and nearby spawn/drop-zone status. `blockType`, `breakable`, `blockBreakable`, `replaceable`, `alwaysReplace` and `destructible` distinguish immutable terrain from removable props/buildings. Pass block/rotation to preflight placement (canPlace/placeReason).",
-                inputSchema(Jval.newObject()
-                        .put("x", property("integer").put("description", "tile x"))
-                        .put("y", property("integer").put("description", "tile y"))
-                        .put("block", property("string").put("description", "optional block to preflight"))
-                        .put("rotation", property("integer")),
-                        Jval.newArray().add("x").add("y"))));
-        tools.add(tool("get_spawns",
-                "Read fixed wave spawn points from WaveSpawner. Returns tile x/y, wave team, dropZoneRadius/enemyCoreBuildRadius in tiles, polygonCoreProtection, showSpawns and per-point visibility. With fog enabled, hidden points are omitted unless rules.hideSpawns is false (minimap exposes them).",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("query_area",
-                "Read units and buildings within a radius in tile units. includeUnits/includeBuildings default true; includeEnemies defaults false. Buildings are capped by maxBuildings (default 64, max 256); when truncated, pass truncated.next as cursor to continue row-major without duplicates or gaps. Each row has entity; detail=full adds the unit/building sensor object.",
-                inputSchema(Jval.newObject()
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y"))
-                        .put("radius", property("number").put("description", "radius in tiles, capped at 32").put("maximum", 32))
-                        .put("maxUnits", property("integer").put("maximum", 64))
-                        .put("maxBuildings", property("integer").put("maximum", 256))
-                        .put("cursor", property("object").put("description", "truncated.next from the previous query_area response; tile coordinates"))
-                        .put("includeUnits", property("boolean"))
-                        .put("includeBuildings", property("boolean"))
-                        .put("includeEnemies", property("boolean"))
-                        .put("detail", property("string").put("enum", Jval.newArray().add("summary").add("full"))),
-                        Jval.newArray().add("x").add("y"))));
-        tools.add(tool("get_unit",
-                "Read one unit by unitId, including controller and cargo.",
-                inputSchema(Jval.newObject()
-                        .put("unitId", property("integer")),
-                        Jval.newArray().add("unitId"))));
-        tools.add(tool("list_unit_types",
-                "List unit type names and ids available in this game.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("get_config_schema",
-                "Read the configurable fields and legal values for a block type. UnitFactory returns selectable plan indexes.",
-                inputSchema(Jval.newObject()
-                        .put("block", property("string")),
-                        Jval.newArray().add("block"))));
-        tools.add(tool("get_tech_tree",
-                "Read a bounded branch or flat slice of the vanilla TechTree with parent/children, depth, planet/sector, costs, objectives, researched and blockedReason.",
-                inputSchema(Jval.newObject()
-                        .put("content", property("string").put("description", "block/unit name; omit for roots"))
-                        .put("flat", property("boolean").put("description", "true to return a flat all-node slice"))
-                        .put("offset", property("integer").put("minimum", 0))
-                        .put("limit", property("integer").put("maximum", 500)),
-                        Jval.newArray())));
-        tools.add(tool("move_to",
-                "Move the assistant body to tile coordinates; returns an opId.",
-                inputSchema(Jval.newObject()
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y"))
-                        .put("arriveRadius", property("number").put("description", "arrival radius in tiles (default 1)"))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray().add("x").add("y"))));
-        tools.add(tool("attack",
-                "Attack a unit, building, or position; returns an opId.",
-                inputSchema(Jval.newObject()
-                        .put("target", target)
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray().add("target"))));
-        tools.add(tool("mine",
-                "Mine at a tile coordinate until at least untilAmount items (default 1) or untilFull; returns an opId.",
-                inputSchema(Jval.newObject()
-                        .put("x", property("number").put("description", "tile x"))
-                        .put("y", property("number").put("description", "tile y"))
-                        .put("untilAmount", property("integer").put("minimum", 1))
-                        .put("untilFull", property("boolean"))
-                        .put("until", Jval.newObject()
-                                .put("type", "object")
-                                .put("properties", Jval.newObject()
-                                        .put("item", property("string"))
-                                        .put("amount", property("integer").put("minimum", 1))))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray().add("x").add("y"))));
-        tools.add(tool("build_plan",
-                "Queue placements and optional deconstructions.",
-                inputSchema(Jval.newObject()
-                        .put("placements", Jval.newObject()
-                                .put("type", "array")
-                                .put("items", Jval.newObject()
-                                        .put("type", "object")
-                                        .put("properties", Jval.newObject()
-                                                .put("block", property("string"))
-                                                .put("x", property("integer"))
-                                                .put("y", property("integer"))
-                                                .put("rotation", property("integer"))
-                                                .put("length", property("integer").put("description", "bridge length in tiles")))))
-                        .put("deconstruct", Jval.newObject()
-                                .put("type", "array")
-                                .put("items", Jval.newObject()
-                                        .put("type", "object")
-                                        .put("properties", Jval.newObject()
-                                                .put("x", property("integer"))
-                                                .put("y", property("integer")))))
-                        .put("allowPartial", property("boolean"))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray())));
-        tools.add(tool("get_queue",
-                "Read the assistant build/deconstruct queue, paused state, per-entry progress/blocked state, and visible construction sites. Clear only removes plans; it does not silently remove half-built ConstructBlocks.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("get_flow",
-                "Read rolling item flow for team/core or a visible building target {x,y}|{buildingId}. Building targets expose accepted in/out, conveyor inserted/delivered and drill production; first call starts a per-target sampler, so partial=true until the requested window has been observed.",
-                inputSchema(Jval.newObject()
-                        .put("target", Jval.newObject()
-                                .put("description", "team, core, or a visible building target {x,y}|{buildingId}")
-                                .put("type", Jval.newArray().add("string").add("object")))
-                        .put("window", property("integer").put("minimum", 1).put("maximum", 60)),
-                        Jval.newArray())));
-        tools.add(tool("pause_queue",
-                "Pause the assistant build/deconstruct queue without pausing the game.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("resume_queue",
-                "Resume the assistant build/deconstruct queue without resuming the game.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("clear_queue",
-                "Clear queued build/deconstruct plans. Defaults to mode=all and leaves half-built construction sites in the world; use deconstruct to remove those explicitly.",
-                inputSchema(Jval.newObject()
-                        .put("mode", property("string").put("enum", Jval.newArray().add("all").add("build").add("deconstruct")))
-                        .put("removePartial", property("boolean").put("description", "not allowed; use deconstruct for construction sites")),
-                        Jval.newArray())));
-        tools.add(tool("withdraw",
-                "Withdraw items from a same-team building within 220 world units (~27.5 tiles); assistant carries one stack and returns the actual amount taken.",
-                inputSchema(Jval.newObject()
-                        .put("target", transfer)
-                        .put("item", property("string"))
-                        .put("amount", property("integer")),
-                        Jval.newArray().add("target").add("item").add("amount"))));
-        tools.add(tool("deposit",
-                "Deposit carried items into a same-team building within 220 world units (~27.5 tiles); a building may partially accept, and amount is the actual moved amount.",
-                inputSchema(Jval.newObject()
-                        .put("target", transfer)
-                        .put("item", property("string"))
-                        .put("amount", property("integer")),
-                        Jval.newArray().add("target").add("item").add("amount"))));
-        tools.add(tool("configure",
-                "Configure a same-team building.",
-                inputSchema(Jval.newObject()
-                        .put("x", property("integer"))
-                        .put("y", property("integer"))
-                        .put("value", Jval.newObject()),
-                        Jval.newArray().add("x").add("y").add("value"))));
-        tools.add(tool("research",
-                "Research a locked block or unit using the team's core resources.",
-                inputSchema(Jval.newObject()
-                        .put("content", property("string").put("description", "block/unit name"))
-                        .put("block", property("string"))
-                        .put("unit", property("string")),
-                        Jval.newArray().add("content"))));
-        tools.add(tool("deconstruct",
-                "Deconstruct buildings or game-allowed breakable static props at tile coordinates; returns an opId. With allowPartial=true, missing/unbreakable targets are skipped and reported in data.skipped.",
-                inputSchema(Jval.newObject()
-                        .put("targets", Jval.newObject()
-                                .put("type", "array")
-                                .put("items", Jval.newObject()
-                                        .put("type", "object")
-                                        .put("properties", Jval.newObject()
-                                                .put("x", property("integer"))
-                                                .put("y", property("integer")))))
-                        .put("area", Jval.newObject()
-                                .put("description", "select game-allowed breakable tiles in a tile-space rectangle")
-                                .put("properties", Jval.newObject()
-                                        .put("x", property("integer"))
-                                        .put("y", property("integer"))
-                                        .put("w", property("integer"))
-                                        .put("h", property("integer"))))
-                        .put("allowPartial", property("boolean"))
-                        .put("skipMissing", property("boolean"))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray())));
-        tools.add(tool("repair",
-                "Repair a same-team damaged building by buildingId or tile coordinates. Requires a body with a healing weapon (UnitType.canHeal); Alpha/Beta/Gamma builders on Serpulo cannot repair.",
-                inputSchema(Jval.newObject()
-                        .put("buildingId", property("integer"))
-                        .put("x", property("integer"))
-                        .put("y", property("integer"))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray())));
-        tools.add(tool("set_stance",
-                "Set a UnitStance on same-team CommandAI units.",
-                inputSchema(Jval.newObject()
-                        .put("stance", property("string"))
-                        .put("unitIds", Jval.newObject()
-                                .put("type", "array")
-                                .put("items", property("integer"))),
-                        Jval.newArray().add("stance").add("unitIds"))));
-        tools.add(tool("command_units",
-                "Issue a player-like unit command to same-team CommandAI units. Commands are not reserved: later commands overwrite earlier ones.",
-                inputSchema(Jval.newObject()
-                        .put("command", property("string"))
-                        .put("unitIds", Jval.newObject()
-                                .put("type", "array")
-                                .put("items", property("integer")))
-                        .put("target", Jval.newObject()
-                                .put("type", "object")
-                                .put("properties", Jval.newObject()
-                                        .put("unitId", property("integer"))
-                                        .put("buildingId", property("integer"))
-                                        .put("x", property("number"))
-                                        .put("y", property("number"))))
-                        .put("queue", property("boolean")),
-                        Jval.newArray().add("command").add("unitIds"))));
-        tools.add(tool("release",
-                "Release a possessed body; it returns to its AI controller and a new home body spawns at a core.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("control_building",
-                "Control a same-team player-controllable ControlBlock building (for example a player-controllable turret). This is building control, not unit possession.",
-                inputSchema(Jval.newObject()
-                        .put("buildingId", property("integer"))
-                        .put("x", property("integer"))
-                        .put("y", property("integer")),
-                        Jval.newArray())));
-        tools.add(tool("release_building",
-                "Release a controlled building and clear its AI target; this does not despawn the building.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("boost",
-                "Enable or disable boosting on a body whose UnitType canBoost; requires the body to support boost.",
-                inputSchema(Jval.newObject()
-                        .put("enabled", property("boolean")),
-                        Jval.newArray())));
-        tools.add(tool("pickup_payload",
-                "Pick up a same-team payload building or unit with a payload-capable body.",
-                inputSchema(Jval.newObject()
-                        .put("target", Jval.newObject()
-                                .put("type", "object")
-                                .put("properties", Jval.newObject()
-                                        .put("unitId", property("integer"))
-                                        .put("buildingId", property("integer"))
-                                        .put("x", property("number"))
-                                        .put("y", property("number")))),
-                        Jval.newArray().add("target"))));
-        tools.add(tool("drop_payload",
-                "Drop the carried payload at the assistant's current position; payload conveyors accept it through their normal building rules.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("possess",
-                "Possess a same-team player-controllable AI unit. The assistant home body is removed and the borrowed body becomes the assistant body; release restores its controller.",
-                inputSchema(Jval.newObject()
-                        .put("unitId", property("integer")),
-                        Jval.newArray().add("unitId"))));
-        tools.add(tool("respawn",
-                "Respawn the assistant at a same-team core by coreId; unit type follows the core, not a requested unit type. Only valid while the assistant is dead.",
-                inputSchema(Jval.newObject()
-                        .put("coreId", property("integer").put("description", "core building id; omit for team core")),
-                        Jval.newArray())));
-        tools.add(tool("pause",
-                "Pause the game if the current rules allow it. Fails when Rules.pauseDisabled is set.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("resume",
-                "Resume a paused game if the current rules allow it. This is the only write action allowed while paused.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        tools.add(tool("follow",
-                "Follow a unit by unitId at an optional distance in tiles.",
-                inputSchema(Jval.newObject()
-                        .put("unitId", property("integer"))
-                        .put("distance", property("number").put("description", "distance in tiles (default 6)"))
-                        .put("timeoutTicks", property("integer").put("maximum", 1200)),
-                        Jval.newArray().add("unitId"))));
-        tools.add(tool("get_action_result",
-                "Get or briefly wait for an action result by opId.",
-                inputSchema(Jval.newObject()
-                        .put("opId", property("string"))
-                        .put("waitMs", property("integer").put("maximum", 5000)),
-                        Jval.newArray().add("opId"))));
-        tools.add(tool("cancel",
-                "Cancel a running/queued action by opId, or all actions if opId is omitted.",
-                inputSchema(Jval.newObject()
-                        .put("opId", property("string")),
-                        Jval.newArray())));
-        tools.add(tool("stop",
-                "Stop movement/attack/follow/mining/building and cancel all running actions.",
-                inputSchema(Jval.newObject(), Jval.newArray())));
-        return Jval.newObject().put("apiVersion", 1).put("tools", tools);
     }
 
     private String preferredSessionUrl() {
