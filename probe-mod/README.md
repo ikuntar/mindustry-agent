@@ -16,6 +16,25 @@ cd probe-mod
 `MINDUSTRY_JAR=/path/to/server-release.jar ./build.sh` 覆盖。首次构建可先运行
 `../scripts/fetch-mindustry.sh` 下载并校验官方 v160.8 服务端 jar。
 
+## 代码结构
+
+```
+probe-mod/src/ai/probe/
+  ProbeMod.java        mod 生命周期、游戏线程命令队列、助手身体/附身、世界读投影、handle 门禁与分发
+  OpRegistry.java      op 元数据单表（readOnly/debug/session/capacity + /tools schema）
+  ReadActions.java     get_* / query_area / list_* 等只读动作
+  UnitActions.java     移动/战斗/附身/释放/重生/指挥/建筑控制
+  BuildActions.java    建造/拆除/维修/配置/研究/取放物品/队列
+  DebugActions.java    测试辅助 op（PROBE_ENABLE_DEBUG_OPS=1 才启用）
+  MetaActions.java     hello/ping/pause/resume/数据令牌
+  SessionApi.java      session/MCP/guide/prompt/设置 UI
+  DataPlane.java       /data 只读地图/事件数据面
+  HttpResponses.java   响应/鉴权头部助手
+  MapSnapshot.java     地图 raw-v1/raw-v2 编解码
+```
+
+新增 op 时只需在 `OpRegistry` 加一条（含 flags 与 schema），handler 放进对应 Actions 类，再由 `handle()` 的对应分支调用；不要再新增平行的 op 名单。
+
 ## 运行
 
 ```bash

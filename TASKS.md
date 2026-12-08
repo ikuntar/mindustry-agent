@@ -1,7 +1,7 @@
 # TASKS
 
 状态：MCP 工具面 / 真实 probe adapter / 固定场景已可用；剩余项见未完成条目
-更新：2026-11-18
+更新：2026-12-08
 
 ## M0：MCP 工具接口 + Mock Adapter
 
@@ -233,6 +233,13 @@
 - [x] 游戏速度/存档读档：确认不做世界动作；不新增 God 接口
 - [x] 液体只走建筑/网络，未新增 withdraw_liquid/deposit_liquid
 - [x] 地面掉落物概念已移除；蓝图 UI/跨区域发射保持不做
+
+## 内部结构（2026-12-08 重构）
+
+- [x] op 元数据单表化：`OpRegistry` 统一 readOnly/debug/session/capacity 与 `/tools` schema，替代四张平行 switch 表
+- [x] `MapSnapshot`（地图编解码）、`DataPlane`（/data）、`HttpResponses`、`SessionApi`（session/MCP/guide/prompt/设置 UI）拆出独立文件
+- [x] `handle()` 的 71 个动作分支按 read/unit/build/debug/meta 拆到 `ReadActions`/`UnitActions`/`BuildActions`/`DebugActions`/`MetaActions`，handle 只留门禁与分发
+- [x] 回归基线：`session-api-smoke` 全绿；`run-fixed-scenario.sh` 的 `unloader config schema` 失败已在 0.7.2 release jar 复现，与本次重构无关
 
 ## 未决项
 

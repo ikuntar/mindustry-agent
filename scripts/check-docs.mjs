@@ -5,7 +5,7 @@ const read = (path) => fs.readFileSync(path, "utf8");
 const guide = read("docs/GAME-GUIDE.md");
 const contract = read("docs/API-DATA-CONTRACT.md");
 const session = read("docs/SESSION-API.md");
-const source = read("probe-mod/src/ai/probe/ProbeMod.java");
+const registry = read("probe-mod/src/ai/probe/OpRegistry.java");
 
 const checks = [];
 function check(ok, message) {
@@ -26,8 +26,8 @@ check(session.includes("guideVersion") && session.includes("guideTopics"), "SESS
 check(session.includes("ETag") && session.includes("HEAD"), "SESSION-API documents control-plane cache/HEAD behavior");
 check(!/Accept-Ranges: bytes/.test(session) || session.includes("不再声明"), "SESSION-API does not falsely promise control-plane ranges");
 
-const toolNames = [...source.matchAll(/tools\.add\(tool\("([^"]+)"/g)].map((m) => m[1]);
-check(toolNames.length === 40, `ProbeMod exposes 40 tools (found ${toolNames.length})`);
+const toolNames = [...registry.matchAll(/add\(tool\("([^"]+)"/g)].map((m) => m[1]);
+check(toolNames.length === 40, `OpRegistry exposes 40 tools (found ${toolNames.length})`);
 for (const name of toolNames) {
   check(session.includes(name), `SESSION-API lists tool ${name}`);
 }
