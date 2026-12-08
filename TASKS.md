@@ -245,4 +245,6 @@
 
 见 `docs/OPEN-QUESTIONS.md`。未落 TASKS 的设计项视为未收尾。
 
+- [ ] `get_config_schema(unloader)` 返回 item 列表而不是朝向（north/east/...），`scripts/run-fixed-scenario.sh` 在 0.7.2 release jar 与本轮 HEAD 均复现；待修真机行为后更新场景断言
+
 - [x] 自定义 `mindustry-agent-ai-alpha`/`ai-beta`/`ai-gamma` 类型：按核心等级复制能力，`playerControllable=false`，避免玩家死亡时原版自动选中助手导致 ValidateException
