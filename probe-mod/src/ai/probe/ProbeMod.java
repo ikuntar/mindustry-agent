@@ -142,8 +142,8 @@ import java.util.concurrent.Executors;
  *  - place a block through Build.validPlace / Build.beginPlace.
  */
 public class ProbeMod extends Mod {
-    private static final int PORT = Integer.parseInt(System.getenv().getOrDefault("PROBE_PORT", "46500"));
-    private static final int DATA_PORT = Integer.parseInt(System.getenv().getOrDefault("PROBE_DATA_PORT", "46501"));
+    static final int PORT = Integer.parseInt(System.getenv().getOrDefault("PROBE_PORT", "46500"));
+    static final int DATA_PORT = Integer.parseInt(System.getenv().getOrDefault("PROBE_DATA_PORT", "46501"));
     private static final int SESSION_PORT_DEFAULT = 47600;
     private static final String SESSION_BIND_DEFAULT = "127.0.0.1";
     private static final String SESSION_PORT_SETTING = "mindustry-agent.session-port";
@@ -154,7 +154,7 @@ public class ProbeMod extends Mod {
     volatile boolean settingsRegistered;
     static final boolean EXPOSE_SESSION = "1".equals(System.getenv("PROBE_EXPOSE_SESSION"));
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
-    private static final int PROTOCOL_VERSION = 1;
+    static final int PROTOCOL_VERSION = 1;
     static final String VERSION = "0.7.2";
     static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
@@ -165,6 +165,11 @@ public class ProbeMod extends Mod {
 
     final String token = UUID.randomUUID().toString();
     private final SessionApi sessionApi = new SessionApi(this);
+    private final ReadActions readActions = new ReadActions(this);
+    private final UnitActions unitActions = new UnitActions(this);
+    private final BuildActions buildActions = new BuildActions(this);
+    private final DebugActions debugActions = new DebugActions(this);
+    private final MetaActions metaActions = new MetaActions(this);
     private final DataPlane dataPlane = new DataPlane(this);
     String dataToken = UUID.randomUUID().toString();
     final long dataTokenTtlMs = Long.parseLong(
@@ -174,14 +179,14 @@ public class ProbeMod extends Mod {
     volatile String sessionToken = "";
     volatile boolean sessionBootstrapUsed = false;
     volatile String mcpSessionId = "";
-    private final boolean requireAuth = "1".equals(System.getenv("PROBE_REQUIRE_AUTH"));
-    private boolean requireWriter = "1".equals(System.getenv("PROBE_REQUIRE_WRITER"));
+    final boolean requireAuth = "1".equals(System.getenv("PROBE_REQUIRE_AUTH"));
+    boolean requireWriter = "1".equals(System.getenv("PROBE_REQUIRE_WRITER"));
     final int dataRateLimit = Math.max(1, Integer.parseInt(
             System.getenv().getOrDefault("PROBE_DATA_RATE_LIMIT_PER_SEC", "120")));
     final ArrayDeque<Long> dataRequestTimes = new ArrayDeque<>();
-    private String writerToken = "";
-    private String writerClient = "";
-    private long writerExpires = 0;
+    String writerToken = "";
+    String writerClient = "";
+    long writerExpires = 0;
     final Map<Long, MapSnapshot> mapSnapshots = new LinkedHashMap<>();
     volatile long mapRevision = 0;
     private long lastMapCaptureTick = -1;
@@ -224,7 +229,7 @@ public class ProbeMod extends Mod {
             this.trackingSinceTick = (long) Vars.state.tick;
         }
     }
-    private final String dataBaseUrl = System.getenv().getOrDefault(
+    final String dataBaseUrl = System.getenv().getOrDefault(
             "PROBE_DATA_BASE", "http://127.0.0.1:" + DATA_PORT + "/data");
 
     final ConcurrentLinkedQueue<Command> queue = new ConcurrentLinkedQueue<>();
@@ -235,28 +240,28 @@ public class ProbeMod extends Mod {
             return size() > 256;
         }
     };
-    private boolean lastPaused = false;
-    private boolean pauseKnown = false;
+    boolean lastPaused = false;
+    boolean pauseKnown = false;
     volatile boolean pausedState = false;
     private volatile boolean gameOverState = false;
     volatile boolean wonState = false;
     private Jval lastContextSnapshot;
     final Seq<Jval> eventLog = new Seq<>();
     volatile long eventSeq = 0;
-    private Unit assistant;
-    private Unit homeBody;
-    private UnitController savedController;
-    private boolean possessing;
-    private boolean autoRespawn = true;
-    private boolean writesEnabled = true;
-    private ProbeController controller;
+    Unit assistant;
+    Unit homeBody;
+    UnitController savedController;
+    boolean possessing;
+    boolean autoRespawn = true;
+    boolean writesEnabled = true;
+    ProbeController controller;
     private long opSeq = 0;
     private int lastWave = -1;
     private UnitType assistantType;
     final Map<String, UnitType> assistantTypes = new LinkedHashMap<>();
-    private Building controlledBuilding;
-    private boolean controllingBuilding;
-    private UnitController savedBuildingController;
+    Building controlledBuilding;
+    boolean controllingBuilding;
+    UnitController savedBuildingController;
     volatile long lastUpdateAt = 0L;
     volatile long lastUpdateTick = -1L;
 
@@ -396,7 +401,7 @@ public class ProbeMod extends Mod {
         Log.info("[mindustry-agent] session API on " + sessionBind + ":" + sessionPort);
     }
 
-    private void addEvent(String type, Jval data) {
+    void addEvent(String type, Jval data) {
         long id = ++eventSeq;
         Jval event = Jval.newObject()
                 .put("id", id)
@@ -782,7 +787,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private Jval spawnZoneJson(float worldX, float worldY) {
+    Jval spawnZoneJson(float worldX, float worldY) {
         if (Vars.spawner == null || Vars.state.rules == null) {
             return Jval.newObject().put("known", false);
         }
@@ -817,7 +822,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private String placementReason(Tile tile, Block block, Team team) {
+    String placementReason(Tile tile, Block block, Team team) {
         if (tile == null) return "out_of_bounds";
         if (tile.floor() != null && tile.floor().liquidDrop != null) return "liquid";
         if (tile.build != null) return tile.block() == block ? "replaceable" : "occupied";
@@ -832,7 +837,7 @@ public class ProbeMod extends Mod {
         return "invalid_placement";
     }
 
-    private Jval placementDetail(Tile tile, Block block, Team team) {
+    Jval placementDetail(Tile tile, Block block, Team team) {
         Jval detail = Jval.newObject();
         if (tile == null) {
             return detail.put("outOfBounds", true);
@@ -892,7 +897,7 @@ public class ProbeMod extends Mod {
         return warnings.asArray().isEmpty() ? null : warnings;
     }
 
-    private Jval jsonConfig(Object config) {
+    Jval jsonConfig(Object config) {
         if (config instanceof Item item) return Jval.valueOf(item.name);
         if (config instanceof UnlockableContent content) return Jval.valueOf(content.name);
         if (config instanceof Point2 point) {
@@ -970,7 +975,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private Jval entityJson(Senseable entity) {
+    Jval entityJson(Senseable entity) {
         Jval result = Jval.newObject();
         if (entity instanceof Unit unit) {
             result.put("kind", "unit")
@@ -1004,7 +1009,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private Jval unitJson(Unit unit) {
+    Jval unitJson(Unit unit) {
         Jval result = Jval.newObject();
         putSensor(result, "health", unit, LAccess.health);
         putSensor(result, "maxHealth", unit, LAccess.maxHealth);
@@ -1039,7 +1044,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private Jval buildingJson(Building building) {
+    Jval buildingJson(Building building) {
         Jval result = Jval.newObject()
                 .put("id", building.id)
                 .put("block", building.block.name)
@@ -1211,7 +1216,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private Jval payloadJson(Unit unit) {
+    Jval payloadJson(Unit unit) {
         Jval result = Jval.newArray();
         if (unit instanceof Payloadc payloadc) {
             for (Payload payload : payloadc.payloads()) {
@@ -1226,7 +1231,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private void clearControlledBuildingTargets() {
+    void clearControlledBuildingTargets() {
         if (controlledBuilding instanceof Turret.TurretBuild turret) {
             turret.target = null;
             turret.targetPos.setZero();
@@ -1275,7 +1280,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private void ensureAssistant() {
+    void ensureAssistant() {
         if (possessing) return;
         if (!autoRespawn && assistant != null && assistant.dead) return;
         if (assistant != null && assistant.isValid() && !assistant.dead) return;
@@ -1286,7 +1291,7 @@ public class ProbeMod extends Mod {
         spawnAssistantAt(core);
     }
 
-    private void spawnAssistantAt(CoreBuild core) {
+    void spawnAssistantAt(CoreBuild core) {
         if (core == null) return;
         Team team = core.team;
         UnitType coreType = ((CoreBlock) core.block).unitType;
@@ -1319,7 +1324,7 @@ public class ProbeMod extends Mod {
                 + " valid=" + unit.isValid() + " added=" + unit.isAdded() + " dead=" + unit.dead + " health=" + unit.health);
     }
 
-    private CoreBuild findTeamCore(int coreId) {
+    CoreBuild findTeamCore(int coreId) {
         if (assistant == null) return null;
         for (CoreBuild core : assistant.team.cores()) {
             if (core.id == coreId) return core;
@@ -1384,60 +1389,23 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if ("set_require_writer".equals(op)) {
-            // Test helper: enable/disable the writer lease at runtime.
-            requireWriter = request.getBool("enabled", false);
-            reply(command, Jval.newObject().put("requireWriter", requireWriter));
+                if ("set_require_writer".equals(op)) {
+            debugActions.handleSetRequireWriter(command, request, op);
             return;
         }
 
-        if ("claim_writer".equals(op)) {
-            String clientId = request.getString("clientId", "");
-            if (clientId.trim().isEmpty()) {
-                replyError(command, "bad_request", "Missing clientId");
-                return;
-            }
-            long now = System.currentTimeMillis();
-            if (!writerToken.isEmpty() && now < writerExpires && !clientId.equals(writerClient)) {
-                replyError(command, "writer_held", "Another client holds the writer lease");
-                return;
-            }
-            if (writerToken.isEmpty() || now >= writerExpires || clientId.equals(writerClient)) {
-                writerToken = UUID.randomUUID().toString();
-                writerClient = clientId;
-            }
-            long ttl = Math.max(1000L, Math.min(300000L, request.getInt("ttlMs", 30000)));
-            writerExpires = now + ttl;
-            reply(command, Jval.newObject()
-                    .put("writerToken", writerToken)
-                    .put("clientId", writerClient)
-                    .put("expires", writerExpires));
+                if ("claim_writer".equals(op)) {
+            debugActions.handleClaimWriter(command, request, op);
             return;
         }
 
-        if ("renew_writer".equals(op)) {
-            String supplied = request.getString("writerToken", "");
-            long now = System.currentTimeMillis();
-            if (writerToken.isEmpty() || !writerToken.equals(supplied) || now >= writerExpires) {
-                replyError(command, "writer_required", "Writer lease is missing or expired");
-                return;
-            }
-            long ttl = Math.max(1000L, Math.min(300000L, request.getInt("ttlMs", 30000)));
-            writerExpires = now + ttl;
-            reply(command, Jval.newObject().put("writerToken", writerToken).put("expires", writerExpires));
+                if ("renew_writer".equals(op)) {
+            debugActions.handleRenewWriter(command, request, op);
             return;
         }
 
-        if ("release_writer".equals(op)) {
-            String supplied = request.getString("writerToken", "");
-            if (writerToken.isEmpty() || !writerToken.equals(supplied)) {
-                replyError(command, "writer_required", "Invalid writer lease token");
-                return;
-            }
-            writerToken = "";
-            writerClient = "";
-            writerExpires = 0;
-            reply(command, Jval.newObject().put("released", true));
+                if ("release_writer".equals(op)) {
+            debugActions.handleReleaseWriter(command, request, op);
             return;
         }
 
@@ -1457,54 +1425,18 @@ public class ProbeMod extends Mod {
             }
         }
 
-        if ("set_writes_enabled".equals(op)) {
-            // Probe/debug helper for the stop switch; not part of the MCP surface.
-            writesEnabled = request.getBool("enabled", true);
-            reply(command, Jval.newObject().put("writesEnabled", writesEnabled));
+                if ("set_writes_enabled".equals(op)) {
+            debugActions.handleSetWritesEnabled(command, request, op);
             return;
         }
 
-        if ("set_paused".equals(op)) {
-            // Probe/debug helper for pause-boundary tests; not part of the MCP surface.
-            boolean paused = request.getBool("paused", true);
-            Vars.state.set(paused
-                    ? mindustry.core.GameState.State.paused
-                    : mindustry.core.GameState.State.playing);
-            reply(command, Jval.newObject().put("paused", paused));
+                if ("set_paused".equals(op)) {
+            debugActions.handleSetPaused(command, request, op);
             return;
         }
 
-        if ("get_build_state".equals(op)) {
-            // Probe/debug helper for build diagnostics; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "No assistant body");
-                return;
-            }
-            Jval plans = Jval.newArray();
-            for (BuildPlan plan : assistant.plans()) {
-                plans.add(Jval.newObject()
-                        .put("x", plan.x)
-                        .put("y", plan.y)
-                        .put("block", plan.block == null ? null : plan.block.name)
-                        .put("breaking", plan.breaking)
-                        .put("progress", plan.progress)
-                        .put("initialized", plan.initialized)
-                        .put("stuck", plan.stuck));
-            }
-            reply(command, Jval.newObject()
-                    .put("plans", plans)
-                    .put("updateBuilding", assistant.updateBuilding())
-                    .put("canBuild", assistant.canBuild())
-                    .put("buildSpeed", assistant.type.buildSpeed)
-                    .put("buildSpeedMultiplier", assistant.buildSpeedMultiplier())
-                    .put("buildRange", assistant.type.buildRange)
-                    .put("core", assistant.core() != null)
-                    .put("blockUnlocked", Vars.content.block("conveyor").unlockedNowHost())
-                    .put("environmentBuildable", Vars.content.block("conveyor").environmentBuildable())
-                    .put("campaign", Vars.state.isCampaign())
-                    .put("editor", Vars.state.isEditor())
-                    .put("x", assistant.tileX())
-                    .put("y", assistant.tileY()));
+                if ("get_build_state".equals(op)) {
+            debugActions.handleGetBuildState(command, request, op);
             return;
         }
 
@@ -1513,32 +1445,8 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if ("pause".equals(op) || "resume".equals(op)) {
-            boolean wantPaused = "pause".equals(op);
-            if (!Vars.state.isGame()) {
-                replyError(command, "no_game", "No game is running");
-                return;
-            }
-            if (Vars.state.rules == null || Vars.state.rules.pauseDisabled) {
-                replyError(command, "pause_disabled", "Pause is disabled by the current rules");
-                return;
-            }
-            boolean changed = Vars.state.isPaused() != wantPaused;
-            if (changed) {
-                Vars.state.set(wantPaused
-                        ? mindustry.core.GameState.State.paused
-                        : mindustry.core.GameState.State.playing);
-                pausedState = wantPaused;
-                lastPaused = wantPaused;
-                pauseKnown = true;
-                addEvent(wantPaused ? "game_pause" : "game_resume",
-                        Jval.newObject().put("paused", wantPaused)
-                                .put("tick", Vars.state.tick)
-                                .put("source", "api"));
-            }
-            reply(command, Jval.newObject()
-                    .put("paused", wantPaused)
-                    .put("changed", changed));
+                if ("pause".equals(op) || "resume".equals(op)) {
+            metaActions.handlePauseResume(command, request, op);
             return;
         }
 
@@ -1552,2428 +1460,325 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if ("hello".equals(op)) {
-            reply(command, Jval.newObject()
-                    .put("protocol", PROTOCOL_VERSION)
-                    .put("version", VERSION)
-                    .put("port", PORT)
-                    .put("dataPort", DATA_PORT)
-                    .put("dataBaseUrl", dataBaseUrl)
-                    .put("requireAuth", requireAuth)
-                    .put("requireWriter", requireWriter));
+                if ("hello".equals(op)) {
+            metaActions.handleHello(command, request, op);
             return;
         }
 
-        if ("ping".equals(op)) {
-            reply(command, Jval.newObject()
-                    .put("pong", true)
-                    .put("protocol", PROTOCOL_VERSION)
-                    .put("version", VERSION)
-                    .put("tick", Vars.state.tick));
+                if ("ping".equals(op)) {
+            metaActions.handlePing(command, request, op);
             return;
         }
 
-        if ("get_map_manifest".equals(op)) {
-            if (mapRevision == 0) captureMapSnapshot((long) Vars.state.tick);
-            MapSnapshot snapshot = findMapSnapshot(mapRevision);
-            if (snapshot == null) {
-                replyError(command, "map_not_ready", "Map snapshot is not ready");
-                return;
-            }
-            reply(command, snapshot.manifest(dataBaseUrl));
+                if ("get_map_manifest".equals(op)) {
+            readActions.handleGetMapManifest(command, request, op);
             return;
         }
 
-        if ("get_context".equals(op)) {
-            int radius = Math.max(0, request.getInt("radius", 0));
-            int since = Math.max(0, request.getInt("since", 0));
-            boolean includeEnemies = request.getBool("includeEnemies", false);
-            int maxUnits = Math.max(1, Math.min(64, request.getInt("maxUnits", 20)));
-            int maxBytes = Math.max(0, Math.min(65536, request.getInt("maxBytes", 0)));
-            reply(command, context(radius, since, includeEnemies, maxUnits, maxBytes));
+                if ("get_context".equals(op)) {
+            readActions.handleGetContext(command, request, op);
             return;
         }
 
-        if ("get_action_result".equals(op)) {
-            String opId = request.getString("opId", "");
-            Op result = ops.get(opId);
-            if (result == null) {
-                replyError(command, "op_not_found", "Unknown opId " + opId);
-                return;
-            }
-            refreshPlanOp(result);
-            reply(command, result.toJson().put("paused", pausedState));
+                if ("get_action_result".equals(op)) {
+            readActions.handleGetActionResult(command, request, op);
             return;
         }
 
-        if ("get_action_log".equals(op)) {
-            int limit = Math.max(1, Math.min(128, request.getInt("limit", 50)));
-            Jval actions = Jval.newArray();
-            int count = 0;
-            for (Op entry : ops.values()) {
-                if (count++ >= limit) break;
-                actions.add(entry.toJson().put("createdTick", entry.createdTick));
-            }
-            reply(command, Jval.newObject().put("actions", actions).put("count", ops.size()));
+                if ("get_action_log".equals(op)) {
+            readActions.handleGetActionLog(command, request, op);
             return;
         }
 
-        if ("get_events".equals(op)) {
-            int since = request.getInt("since", 0);
-            int limit = Math.max(1, Math.min(200, request.getInt("limit", 50)));
-            boolean summary = request.getBool("summary", false);
-            Jval types = request.get("types");
-            Jval events = Jval.newArray();
-            Jval byType = Jval.newObject();
-            int total = 0;
-            long next = since;
-            long oldest;
-            boolean hasMore = false;
-            synchronized (eventLog) {
-                oldest = eventLog.isEmpty() ? 0 : eventLog.first().getInt("id", 0);
-                for (Jval event : eventLog) {
-                    int id = event.getInt("id", 0);
-                    if (id <= since) continue;
-                    if (types != null && types.isArray()) {
-                        String eventType = event.get("type") == null ? "" : event.get("type").asString();
-                        boolean allowed = false;
-                        for (Jval type : types.asArray()) {
-                            if (eventType.equals(type.asString())) {
-                                allowed = true;
-                                break;
-                            }
-                        }
-                        if (!allowed) continue;
-                    }
-                    if (summary) {
-                        total++;
-                        String eventType = event.get("type") == null ? "unknown" : event.get("type").asString();
-                        Jval count = byType.get(eventType);
-                        byType.put(eventType, (count == null ? 0 : count.asInt()) + 1);
-                        next = id;
-                    } else {
-                        if (events.asArray().size >= limit) {
-                            hasMore = true;
-                            break;
-                        }
-                        events.add(event);
-                        next = id;
-                    }
-                }
-            }
-            int dropped = since < oldest - 1 ? (int) (oldest - 1 - since) : 0;
-            if (summary) {
-                Jval data = Jval.newObject()
-                        .put("summary", Jval.newObject().put("total", total).put("byType", byType))
-                        .put("next", next)
-                        .put("dropped", dropped)
-                        .put("ref", "obs://events/rev/" + next)
-                        .put("hasMore", false);
-                data.put("bytes", data.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8).length);
-                reply(command, data);
-            } else {
-                reply(command, Jval.newObject()
-                        .put("events", events)
-                        .put("next", next)
-                        .put("dropped", dropped)
-                        .put("hasMore", hasMore));
-            }
+                if ("get_events".equals(op)) {
+            readActions.handleGetEvents(command, request, op);
             return;
         }
 
-        if ("get_content".equals(op)) {
-            String type = request.getString("type", "all");
-            String query = request.getString("query", "").toLowerCase();
-            int limit = Math.max(0, Math.min(500, request.getInt("limit", 0)));
-            if (!"all".equals(type) && !"blocks".equals(type) && !"units".equals(type)
-                    && !"items".equals(type) && !"liquids".equals(type)) {
-                replyError(command, "bad_request",
-                        "Unknown content type '" + type + "'; expected all|blocks|units|items|liquids");
-                return;
-            }
-            Jval data = Jval.newObject();
-            Jval counts = Jval.newObject();
-            Jval returned = Jval.newObject();
-            Jval truncated = Jval.newObject();
-            if ("all".equals(type) || "blocks".equals(type)) {
-                Jval blocks = Jval.newArray();
-                int total = 0;
-                for (Block block : Vars.content.blocks()) {
-                    if (!matches(block.name, query)) continue;
-                    total++;
-                    if (limit > 0 && blocks.asArray().size >= limit) continue;
-                    Jval requirements = Jval.newArray();
-                    for (ItemStack stack : block.requirements) {
-                        requirements.add(Jval.newObject()
-                                .put("item", stack.item.name)
-                                .put("amount", stack.amount));
-                    }
-                    Jval blockResearch = researchJson(block);
-                    blocks.add(Jval.newObject()
-                            .put("name", block.name)
-                            .put("id", block.id)
-                            .put("size", block.size)
-                            .put("health", block.health)
-                            .put("armor", block.armor)
-                            .put("requirements", requirements)
-                            .put("researched", block.unlockedNowHost())
-                            .put("researchCost", blockResearch)
-                            .put("meta", contentMeta(block))
-                            .put("parameters", blockParameters(block)));
-                }
-                data.put("blocks", blocks);
-                counts.put("blocks", total);
-                returned.put("blocks", blocks.asArray().size);
-                truncated.put("blocks", limit > 0 && total > blocks.asArray().size);
-            }
-            if ("all".equals(type) || "units".equals(type)) {
-                Jval units = Jval.newArray();
-                HashSet<Integer> seenUnits = new HashSet<>();
-                int total = 0;
-                for (UnitType unit : Vars.content.units()) {
-                    if (!matches(unit.name, query)) continue;
-                    // Vars.content.units() can expose duplicate references while
-                    // registering the mod's AI variants; id is the stable key.
-                    if (!seenUnits.add((int) unit.id)) continue;
-                    total++;
-                    if (limit > 0 && units.asArray().size >= limit) continue;
-                    units.add(Jval.newObject()
-                            .put("name", unit.name)
-                            .put("id", unit.id)
-                            .put("health", unit.health)
-                            .put("flying", unit.flying)
-                            .put("playerControllable", unit.playerControllable)
-                            .put("researched", unit.unlockedNowHost())
-                            .put("researchCost", researchJson(unit))
-                            .put("meta", contentMeta(unit))
-                            .put("parameters", unitParameters(unit)));
-                }
-                data.put("units", units);
-                counts.put("units", total);
-                returned.put("units", units.asArray().size);
-                truncated.put("units", limit > 0 && total > units.asArray().size);
-            }
-            if ("all".equals(type) || "items".equals(type)) {
-                Jval items = Jval.newArray();
-                int total = 0;
-                for (Item item : Vars.content.items()) {
-                    if (!matches(item.name, query)) continue;
-                    total++;
-                    if (limit > 0 && items.asArray().size >= limit) continue;
-                    items.add(Jval.newObject().put("name", item.name).put("id", item.id)
-                            .put("meta", contentMeta(item))
-                            .put("parameters", itemParameters(item)));
-                }
-                data.put("items", items);
-                counts.put("items", total);
-                returned.put("items", items.asArray().size);
-                truncated.put("items", limit > 0 && total > items.asArray().size);
-            }
-            if ("all".equals(type) || "liquids".equals(type)) {
-                Jval liquids = Jval.newArray();
-                int total = 0;
-                for (Liquid liquid : Vars.content.liquids()) {
-                    if (!matches(liquid.name, query)) continue;
-                    total++;
-                    if (limit > 0 && liquids.asArray().size >= limit) continue;
-                    liquids.add(Jval.newObject().put("name", liquid.name).put("id", liquid.id)
-                            .put("meta", contentMeta(liquid))
-                            .put("parameters", liquidParameters(liquid)));
-                }
-                data.put("liquids", liquids);
-                counts.put("liquids", total);
-                returned.put("liquids", liquids.asArray().size);
-                truncated.put("liquids", limit > 0 && total > liquids.asArray().size);
-            }
-            data.put("counts", counts).put("returned", returned).put("truncated", truncated);
-            reply(command, data);
+                if ("get_content".equals(op)) {
+            readActions.handleGetContent(command, request, op);
             return;
         }
 
-        if ("get_config_schema".equals(op)) {
-            String blockName = request.getString("block", "");
-            Block block = Vars.content.block(blockName);
-            if (block == null) {
-                replyError(command, "not_found", "Unknown block " + blockName);
-                return;
-            }
-            Jval fields = Jval.newArray();
-            if ("sorter".equals(block.name)) {
-                Jval values = Jval.newArray();
-                for (Item item : Vars.content.items()) values.add(item.name);
-                fields.add(Jval.newObject().put("key", "value").put("type", "item").put("values", values));
-            } else if ("unloader".equals(block.name)) {
-                Jval values = Jval.newArray();
-                for (Item item : Vars.content.items()) values.add(item.name);
-                fields.add(Jval.newObject().put("key", "value").put("type", "item").put("values", values)
-                        .put("writeShape", "{\"item\":\"<name>\"} or a plain item name"));
-            } else if ("switch".equals(block.name)) {
-                fields.add(Jval.newObject().put("key", "enabled").put("type", "boolean"));
-            } else if ("message".equals(block.name)) {
-                fields.add(Jval.newObject().put("key", "text").put("type", "string"));
-            } else if ("micro-processor".equals(block.name)) {
-                fields.add(Jval.newObject().put("key", "code").put("type", "string"));
-            }
-
-            Jval plans = Jval.newArray();
-            String note = "";
-            boolean powerNode = "power-node".equals(block.name);
-            boolean configReadable = powerNode || fields.asArray().size > 0;
-            if (powerNode) {
-                fields.add(Jval.newObject()
-                        .put("key", "links")
-                        .put("type", "array")
-                        .put("readOnly", true)
-                        .put("description", "Power node connections as [{x,y}] in tile coordinates"));
-                note = "Power node links are read-only in get_tile.config; use configure only for mutable configs.";
-            }
-            if (block instanceof UnitFactory factory) {
-                for (int i = 0; i < factory.plans.size; i++) {
-                    UnitFactory.UnitPlan plan = factory.plans.get(i);
-                    if (plan == null || plan.unit == null) continue;
-                    plans.add(Jval.newObject()
-                            .put("index", i)
-                            .put("unit", plan.unit.name)
-                            .put("requirements", stacksJson(plan.requirements))
-                            .put("time", plan.time)
-                            .put("available", plan.unit.unlockedNowHost() && !plan.unit.isBanned()));
-                }
-                fields.add(Jval.newObject()
-                        .put("key", "value")
-                        .put("type", "integer")
-                        .put("description", "current UnitFactory plan index")
-                        .put("values", plans));
-            } else if (block instanceof Reconstructor reconstructor) {
-                for (UnitType[] pair : reconstructor.upgrades) {
-                    if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) continue;
-                    plans.add(Jval.newObject()
-                            .put("base", pair[0].name)
-                            .put("upgrade", pair[1].name)
-                            .put("available", pair[1].unlockedNowHost() && !pair[1].isBanned()));
-                }
-                note = "Reconstructor accepts a UnitPayload and upgrades it through the fixed upgrades table; it is not a selectable production plan.";
-            } else if (block instanceof UnitAssembler assembler) {
-                for (UnitAssembler.AssemblerUnitPlan plan : assembler.plans) {
-                    if (plan == null || plan.unit == null) continue;
-                    plans.add(Jval.newObject()
-                            .put("unit", plan.unit.name)
-                            .put("requirements", stacksJson(plan.itemReq))
-                            .put("payloadRequirements", payloadStacksJson(plan.requirements))
-                            .put("liquids", liquidStacksJson(plan.liquidReq))
-                            .put("time", plan.time));
-                }
-                note = "UnitAssembler is an Erekir multi-block plan; this endpoint lists plans only, not a queue.";
-            }
-            reply(command, Jval.newObject()
-                    .put("block", block.name)
-                    .put("configurable", block instanceof UnitFactory || fields.asArray().size > 0)
-                    .put("configReadable", configReadable || block instanceof UnitFactory)
-                    .put("fields", fields)
-                    .put("plans", plans)
-                    .put("note", note));
+                if ("get_config_schema".equals(op)) {
+            readActions.handleGetConfigSchema(command, request, op);
             return;
         }
 
-        if ("get_tile".equals(op)) {
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            var tile = Vars.world.tile(x, y);
-            boolean discovered = tileDiscovered(x, y);
-            boolean visible = tileVisible(x, y);
-            Jval data = Jval.newObject()
-                    .put("x", x)
-                    .put("y", y)
-                    .put("discovered", discovered)
-                    .put("hidden", !visible);
-            if (!discovered) {
-                data.put("block", "hidden").put("team", -1);
-                reply(command, data);
-                return;
-            }
-            Item tileDrop = tile.drop();
-            data.put("floor", tile.floor().name)
-                    .put("overlay", tile.overlay().name)
-                    .put("liquid", tile.floor().liquidDrop == null ? "" : tile.floor().liquidDrop.name)
-                    .put("drop", tileDrop == null ? "" : tileDrop.name)
-                    .put("dropHardness", tileDrop == null ? -1 : tileDrop.hardness)
-                    .put("drillable", tile.block() == Blocks.air && tileDrop != null);
-            if (!visible) {
-                data.put("block", "hidden").put("team", -1).put("solid", false);
-                reply(command, data);
-                return;
-            }
-            Team viewer = assistant != null ? assistant.team : tile.team();
-            Block block = tile.block();
-            data.put("block", block.name)
-                    .put("team", tile.team().id)
-                    .put("solid", tile.solid())
-                    .put("breakable", Build.validBreak(viewer, tile.x, tile.y))
-                    .put("blockBreakable", block.breakable)
-                    .put("destructible", block.destructible)
-                    .put("alwaysReplace", block.alwaysReplace)
-                    .put("replaceable", block.replaceable)
-                    .put("synthetic", tile.synthetic())
-                    .put("blockType", tile.build instanceof ConstructBlock.ConstructBuild ? "construction"
-                            : tile.build != null ? "building"
-                            : block.breakable ? "breakable_prop"
-                            : block.alwaysReplace ? "replaceable_terrain" : "terrain")
-                    .put("spawnZone", spawnZoneJson(tile.worldx(), tile.worldy()));
-            if (tile.build instanceof ConstructBlock.ConstructBuild construction) {
-                data.put("constructing", !construction.activeDeconstruct)
-                        .put("deconstructing", construction.activeDeconstruct)
-                        .put("targetBlock", construction.current == null ? "air" : construction.current.name)
-                        .put("previousBlock", construction.previous == null ? "air" : construction.previous.name)
-                        .put("constructionProgress", construction.progress);
-            }
-            String queriedBlock = request.getString("block", "");
-            if (!queriedBlock.isEmpty()) {
-                Block placement = Vars.content.block(queriedBlock);
-                if (placement == null) {
-                    replyError(command, "not_found", "Unknown block " + queriedBlock);
-                    return;
-                }
-                int rotation = request.getInt("rotation", 0);
-                boolean canPlace = Build.validPlace(placement, assistant != null ? assistant.team : tile.team(), x, y, rotation);
-                String preflightReason = canPlace ? "" : placementReason(tile, placement, assistant != null ? assistant.team : tile.team());
-                data.put("canPlace", canPlace)
-                        .put("placeReason", preflightReason);
-                if (!canPlace) data.put("placeDetail", placementDetail(tile, placement, assistant != null ? assistant.team : tile.team()));
-            }
-            if (tile.build != null) {
-                data.put("health", tile.build.health);
-                data.put("maxHealth", tile.build.block.health);
-                data.put("rotation", tile.build.rotation);
-                if (tile.build.power != null && tile.build.power.graph != null) {
-                    data.put("powerNetId", tile.build.power.graph.getID());
-                }
-                int outputRotation = Math.floorMod(tile.build.rotation, 4);
-                Point2 output = Geometry.d4(outputRotation);
-                data.put("outputTile", Jval.newObject()
-                        .put("x", tile.x + output.x)
-                        .put("y", tile.y + output.y));
-                data.put("efficiency", tile.build.efficiency);
-                data.put("progress", tile.build.progress());
-                data.put("warmup", tile.build.warmup());
-                data.put("enabled", tile.build.enabled);
-                if (tile.build.items != null) {
-                    Jval items = Jval.newArray();
-                    for (Item item : Vars.content.items()) {
-                        int amount = tile.build.items.get(item);
-                        if (amount > 0) {
-                            items.add(Jval.newObject().put("item", item.name).put("amount", amount));
-                        }
-                    }
-                    data.put("items", items);
-                }
-                if (tile.build.liquids != null) {
-                    Jval liquidItems = Jval.newArray();
-                    for (Liquid liquid : Vars.content.liquids()) {
-                        float amount = tile.build.liquids.get(liquid);
-                        if (amount > 0f) {
-                            liquidItems.add(Jval.newObject()
-                                    .put("liquid", liquid.name)
-                                    .put("amount", amount)
-                                    .put("capacity", tile.build.block.liquidCapacity));
-                        }
-                    }
-                    data.put("liquidItems", liquidItems);
-                }
-                if (tile.build instanceof Turret.TurretBuild turret) {
-                    data.put("ammoTotal", turret.totalAmmo);
-                }
-                Object config = tile.build.config();
-                if (config != null) {
-                    data.put("config", jsonConfig(config));
-                }
-                data.put("entity", entityJson(tile.build)).put("building", buildingJson(tile.build));
-            }
-            reply(command, data);
+                if ("get_tile".equals(op)) {
+            readActions.handleGetTile(command, request, op);
             return;
         }
 
-        if ("get_spawns".equals(op)) {
-            if (Vars.spawner == null || Vars.state.rules == null) {
-                replyError(command, "not_ready", "World is not loaded");
-                return;
-            }
-            Seq<Tile> spawnTiles = Vars.spawner.getSpawns();
-            boolean spawnsShown = !Vars.state.rules.hideSpawns;
-            Jval spawns = Jval.newArray();
-            int hidden = 0;
-            for (Tile tile : spawnTiles) {
-                if (tile == null) continue;
-                boolean discovered = tileDiscovered(tile.x, tile.y);
-                boolean visible = tileVisible(tile.x, tile.y);
-                boolean exposed = !fogActive() || spawnsShown || visible;
-                if (!exposed) {
-                    hidden++;
-                    continue;
-                }
-                spawns.add(Jval.newObject()
-                        .put("x", tile.x)
-                        .put("y", tile.y)
-                        .put("team", Vars.state.rules.waveTeam == null ? -1 : Vars.state.rules.waveTeam.id)
-                        .put("teamName", Vars.state.rules.waveTeam == null ? "" : Vars.state.rules.waveTeam.name)
-                        .put("overlay", tile.overlay() == null ? "" : tile.overlay().name)
-                        .put("discovered", discovered)
-                        .put("visible", visible)
-                        .put("hidden", !visible));
-            }
-            reply(command, Jval.newObject()
-                    .put("spawns", spawns)
-                    .put("count", spawns.asArray().size)
-                    .put("returned", spawns.asArray().size)
-                    .put("total", spawnTiles.size)
-                    .put("hidden", hidden)
-                    .put("showSpawns", spawnsShown)
-                    .put("hideSpawns", Vars.state.rules.hideSpawns)
-                    .put("fog", fogActive())
-                    .put("waveTeam", Vars.state.rules.waveTeam == null ? -1 : Vars.state.rules.waveTeam.id)
-                    .put("waveTeamName", Vars.state.rules.waveTeam == null ? "" : Vars.state.rules.waveTeam.name)
-                    .put("dropZoneRadius", tileOf(Vars.state.rules.dropZoneRadius))
-                    .put("enemyCoreBuildRadius", tileOf(Vars.state.rules.enemyCoreBuildRadius))
-                    .put("polygonCoreProtection", Vars.state.rules.polygonCoreProtection)
-                    .put("unit", "tile")
-                    .put("source", "WaveSpawner.getSpawns")
-                    .put("coordinateNote", "all coordinates and radii are tile units"));
+                if ("get_spawns".equals(op)) {
+            readActions.handleGetSpawns(command, request, op);
             return;
         }
 
-        if ("get_capabilities".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            UnitType type = assistant.type;
-            Jval weapons = Jval.newArray();
-            for (var weapon : type.weapons) {
-                weapons.add(Jval.newObject()
-                        .put("name", weapon.name)
-                        .put("range", tileOf(weapon.range()))
-                        .put("reloadTicks", weapon.reload)
-                        .put("damage", weapon.bullet == null ? 0f : weapon.bullet.damage)
-                        .put("dpsEstimate", safeWeaponDps(weapon)));
-            }
-            Jval commands = Jval.newArray();
-            for (var unitCommand : type.commands) {
-                commands.add(unitCommand.name);
-            }
-            Jval abilities = Jval.newArray();
-            if (type.abilities != null) {
-                for (var ability : type.abilities) {
-                    abilities.add(ability == null ? "unknown" : ability.getClass().getSimpleName());
-                }
-            }
-            Jval data = Jval.newObject()
-                    .put("unitId", assistant.id)
-                    .put("type", type.name)
-                    .put("abilities", abilities)
-                    .put("controlMode", controllingBuilding ? "building" : "unit")
-                    .put("health", assistant.health)
-                    .put("maxHealth", assistant.maxHealth)
-                    .put("speed", type.speed)
-                    .put("flying", type.flying)
-                    .put("buildSpeed", type.buildSpeed)
-                    .put("buildRange", tileOf(type.buildRange))
-                    .put("mineSpeed", type.mineSpeed)
-                    .put("mineTier", type.mineTier)
-                    .put("mineRange", tileOf(type.mineRange))
-                    .put("itemCapacity", type.itemCapacity)
-                    .put("payloadCapacity", type.payloadCapacity)
-                    .put("canBoost", type.canBoost)
-                    .put("weapons", weapons)
-                    .put("commands", commands)
-                    .put("canBuild", type.buildSpeed > 0)
-                    .put("canHeal", type.canHeal)
-                    .put("canMine", type.mineTier >= 0)
-                    .put("canAttack", type.weapons.size > 0)
-                    .put("canPossess", !assistant.dead);
-            reply(command, data);
+                if ("get_capabilities".equals(op)) {
+            readActions.handleGetCapabilities(command, request, op);
             return;
         }
 
-        if ("query_area".equals(op)) {
-            if (request.get("x") == null || !request.get("x").isNumber()
-                    || request.get("y") == null || !request.get("y").isNumber()) {
-                replyError(command, "bad_request", "query_area requires numeric top-level x/y in tile units, not nested args");
-                return;
-            }
-            float x = request.getFloat("x", 0f);
-            float y = request.getFloat("y", 0f);
-            float requestedRadius = request.getFloat("radius", 20f);
-            // Public coordinates are tile units. Keep one oversized query from
-            // freezing the game thread; 32 tiles is the same old 256 px cap.
-            float radius = Math.max(0f, Math.min(32f, requestedRadius));
-            float worldX = worldOf(x);
-            float worldY = worldOf(y);
-            float worldRadius = worldOf(radius);
-            int maxUnits = Math.max(1, Math.min(64, request.getInt("maxUnits", 64)));
-            int maxBuildings = Math.max(1, Math.min(256, request.getInt("maxBuildings", 64)));
-            int cursorX = Integer.MIN_VALUE, cursorY = Integer.MIN_VALUE;
-            Jval cursor = request.get("cursor");
-            if (cursor != null && cursor.isObject()) {
-                Jval cx = cursor.get("x"), cy = cursor.get("y");
-                if (cx != null && cx.isNumber() && cy != null && cy.isNumber()) {
-                    cursorX = cx.asInt();
-                    cursorY = cy.asInt();
-                }
-            }
-            boolean includeUnits = request.getBool("includeUnits", true);
-            boolean includeBuildings = request.getBool("includeBuildings", true);
-            boolean includeEnemies = request.getBool("includeEnemies", false);
-            boolean fullDetail = "full".equals(request.getString("detail", ""));
-            Team team = assistant != null ? assistant.team : Vars.state.rules.defaultTeam;
-            Jval units = Jval.newArray();
-            boolean unitsTruncated = false;
-            if (includeUnits) {
-                for (Unit unit : mindustry.gen.Groups.unit) {
-                    if (!includeEnemies && unit.team != team) continue;
-                    if (!unitVisible(unit)) continue;
-                    if (Math.hypot(unit.x - worldX, unit.y - worldY) > worldRadius) continue;
-                    if (units.asArray().size >= maxUnits) {
-                        unitsTruncated = true;
-                        break;
-                    }
-                    Jval entry = Jval.newObject()
-                            .put("id", unit.id)
-                            .put("type", unit.type.name)
-                            .put("team", unit.team.id)
-                            .put("x", tileOf(unit.x))
-                            .put("y", tileOf(unit.y))
-                            .put("health", unit.health)
-                            .put("maxHealth", unit.maxHealth)
-                            .put("dead", unit.dead)
-                            .put("entity", entityJson(unit));
-                    if (fullDetail) entry.put("unit", unitJson(unit));
-                    units.add(entry);
-                }
-            }
-
-            Jval buildings = Jval.newArray();
-            boolean buildingsTruncated = false;
-            Jval nextBuilding = null;
-            if (includeBuildings) {
-                int tileX = Vars.world.toTile(worldX);
-                int tileY = Vars.world.toTile(worldY);
-                int tileRadius = (int) Math.ceil(radius);
-                outer:
-                for (int dy = -tileRadius; dy <= tileRadius; dy++) {
-                    for (int dx = -tileRadius; dx <= tileRadius; dx++) {
-                        Tile tile = Vars.world.tile(tileX + dx, tileY + dy);
-                        Building building = tile == null ? null : tile.build;
-                        if (building == null || building.team != team) continue;
-                        if (!buildingVisible(building)) continue;
-                        if (tile.x != building.tile.x || tile.y != building.tile.y) continue;
-                        if (cursorX != Integer.MIN_VALUE
-                                && (tile.y < cursorY || (tile.y == cursorY && tile.x < cursorX))) continue;
-                        if (Math.hypot(building.x - worldX, building.y - worldY) > worldRadius) continue;
-                        if (buildings.asArray().size >= maxBuildings) {
-                            buildingsTruncated = true;
-                            nextBuilding = Jval.newObject()
-                                    .put("x", tile.x)
-                                    .put("y", tile.y)
-                                    .put("unit", "tile");
-                            break outer;
-                        }
-                        Jval entry = Jval.newObject()
-                                .put("id", building.id)
-                                .put("block", building.block.name)
-                                .put("team", building.team.id)
-                                .put("x", tileOf(building.x))
-                                .put("y", tileOf(building.y))
-                                .put("tileX", building.tile.x)
-                                .put("tileY", building.tile.y)
-                                .put("health", building.health)
-                                .put("maxHealth", building.block.health)
-                                .put("rotation", building.rotation);
-                        if (building.items != null) {
-                            Jval items = Jval.newArray();
-                            for (Item item : Vars.content.items()) {
-                                int amount = building.items.get(item);
-                                if (amount > 0) {
-                                    items.add(Jval.newObject().put("item", item.name).put("amount", amount));
-                                }
-                            }
-                            entry.put("itemList", items);
-                        }
-                        if (building instanceof Turret.TurretBuild turret) {
-                            entry.put("ammoTotal", turret.totalAmmo);
-                        }
-                        entry.put("blockType", building instanceof ConstructBlock.ConstructBuild ? "construction" : "building");
-                        if (building instanceof ConstructBlock.ConstructBuild construction) {
-                            entry.put("targetBlock", construction.current == null ? "air" : construction.current.name)
-                                    .put("constructing", !construction.activeDeconstruct)
-                                    .put("deconstructing", construction.activeDeconstruct)
-                                    .put("constructionProgress", construction.progress);
-                        }
-                        entry.put("entity", entityJson(building));
-                        if (fullDetail) entry.put("building", buildingJson(building));
-                        buildings.add(entry);
-                    }
-                }
-            }
-
-            reply(command, Jval.newObject()
-                    .put("x", x)
-                    .put("y", y)
-                    .put("requestedRadius", requestedRadius)
-                    .put("radius", radius)
-                    .put("truncated", Jval.newObject()
-                            .put("radius", requestedRadius > radius)
-                            .put("units", unitsTruncated)
-                            .put("buildings", buildingsTruncated)
-                            .put("next", nextBuilding))
-                    .put("units", units)
-                    .put("buildings", buildings));
+                if ("query_area".equals(op)) {
+            readActions.handleQueryArea(command, request, op);
             return;
         }
 
-        if ("get_area".equals(op)) {
-            if (request.get("x") == null || !request.get("x").isNumber()
-                    || request.get("y") == null || !request.get("y").isNumber()) {
-                replyError(command, "bad_request", "get_area requires numeric top-level x/y in tile units, not nested args");
-                return;
-            }
-            float x = request.getFloat("x", 0f);
-            float y = request.getFloat("y", 0f);
-            int radius = Math.max(1, Math.min(24, request.getInt("radius", 6)));
-            int tileX = Vars.world.toTile(worldOf(x));
-            int tileY = Vars.world.toTile(worldOf(y));
-            int maxTiles = Math.max(1, Math.min(512, request.getInt("maxTiles", 256)));
-            int cursorX = Integer.MIN_VALUE, cursorY = Integer.MIN_VALUE;
-            Jval cursor = request.get("cursor");
-            if (cursor != null && cursor.isObject()) {
-                Jval cx = cursor.get("x"), cy = cursor.get("y");
-                if (cx != null && cx.isNumber() && cy != null && cy.isNumber()) {
-                    cursorX = cx.asInt();
-                    cursorY = cy.asInt();
-                }
-            }
-            Jval tiles = Jval.newArray();
-            boolean truncated = false;
-            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE;
-            int nextX = 0, nextY = 0;
-            outer:
-            for (int dy = -radius; dy <= radius; dy++) {
-                for (int dx = -radius; dx <= radius; dx++) {
-                    Tile tile = Vars.world.tile(tileX + dx, tileY + dy);
-                    if (tile == null) continue;
-                    if (cursorX != Integer.MIN_VALUE && (tile.y < cursorY || (tile.y == cursorY && tile.x < cursorX))) continue;
-                    if (tiles.asArray().size >= maxTiles) {
-                        truncated = true;
-                        nextX = tileX + dx;
-                        nextY = tileY + dy;
-                        break outer;
-                    }
-                    boolean discovered = tileDiscovered(tile.x, tile.y);
-                    boolean visible = tileVisible(tile.x, tile.y);
-                    Jval entry = Jval.newObject()
-                            .put("x", tile.x)
-                            .put("y", tile.y)
-                            .put("discovered", discovered)
-                            .put("hidden", !visible);
-                    if (!discovered) {
-                        entry.put("block", "hidden").put("team", -1);
-                        tiles.add(entry);
-                        minX = Math.min(minX, tile.x);
-                        minY = Math.min(minY, tile.y);
-                        maxX = Math.max(maxX, tile.x);
-                        maxY = Math.max(maxY, tile.y);
-                        continue;
-                    }
-                    Item drop = tile.drop();
-                    entry.put("floor", tile.floor().name)
-                            .put("overlay", tile.overlay().name)
-                            .put("liquid", tile.floor().liquidDrop == null ? "" : tile.floor().liquidDrop.name)
-                            .put("drop", drop == null ? "" : drop.name)
-                            .put("dropHardness", drop == null ? -1 : drop.hardness)
-                            .put("drillable", tile.block() == Blocks.air && drop != null);
-                    if (!visible) {
-                        entry.put("block", "hidden").put("team", -1).put("solid", false);
-                        tiles.add(entry);
-                        minX = Math.min(minX, tile.x);
-                        minY = Math.min(minY, tile.y);
-                        maxX = Math.max(maxX, tile.x);
-                        maxY = Math.max(maxY, tile.y);
-                        continue;
-                    }
-                    entry.put("block", tile.block().name)
-                            .put("team", tile.team().id)
-                            .put("solid", tile.block().solid);
-                    if (tile.build != null) {
-                        if (tile.build.items != null) {
-                            Jval items = Jval.newArray();
-                            for (Item item : Vars.content.items()) {
-                                int amount = tile.build.items.get(item);
-                                if (amount > 0) {
-                                    items.add(Jval.newObject().put("item", item.name).put("amount", amount));
-                                }
-                            }
-                            entry.put("items", items);
-                        }
-                        if (tile.build instanceof Turret.TurretBuild turret) {
-                            entry.put("ammoTotal", turret.totalAmmo);
-                        }
-                        if (tile.build instanceof ConstructBlock.ConstructBuild construction) {
-                            entry.put("blockType", "construction")
-                                    .put("targetBlock", construction.current == null ? "air" : construction.current.name)
-                                    .put("constructing", !construction.activeDeconstruct)
-                                    .put("deconstructing", construction.activeDeconstruct)
-                                    .put("constructionProgress", construction.progress);
-                        }
-                    }
-                    minX = Math.min(minX, tile.x);
-                    minY = Math.min(minY, tile.y);
-                    maxX = Math.max(maxX, tile.x);
-                    maxY = Math.max(maxY, tile.y);
-                    tiles.add(entry);
-                }
-            }
-            Jval coverage = Jval.newObject()
-                    .put("x0", minX == Integer.MAX_VALUE ? tileX : minX)
-                    .put("y0", minY == Integer.MAX_VALUE ? tileY : minY)
-                    .put("x1", maxX == Integer.MIN_VALUE ? tileX : maxX)
-                    .put("y1", maxY == Integer.MIN_VALUE ? tileY : maxY);
-            if (truncated) coverage.put("next", Jval.newObject().put("x", nextX).put("y", nextY).put("unit", "tile"));
-            reply(command, Jval.newObject()
-                    .put("x", x)
-                    .put("y", y)
-                    .put("radius", radius)
-                    .put("tiles", tiles)
-                    .put("truncated", truncated)
-                    .put("coverage", coverage));
+                if ("get_area".equals(op)) {
+            readActions.handleGetArea(command, request, op);
             return;
         }
 
-        if ("withdraw".equals(op) || "deposit".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Jval target = request.get("target");
-            if (target == null) target = request;
-            Building building = findBuilding(target);
-            if (building == null) {
-                replyError(command, "target_not_found", "No target building");
-                return;
-            }
-            if (building.team != assistant.team) {
-                replyError(command, "wrong_team", "Target building is not on the assistant's team");
-                return;
-            }
-            double transferDistance = Math.hypot(building.x - assistant.x, building.y - assistant.y);
-            if (transferDistance > Vars.itemTransferRange) {
-                replyError(command, "out_of_range", "Target building is outside itemTransferRange (distance "
-                        + Math.round(transferDistance) + ", max " + Math.round(Vars.itemTransferRange) + ")");
-                return;
-            }
-            Item item = Vars.content.item(request.getString("item", ""));
-            if (item == null) {
-                replyError(command, "not_found", "Unknown item");
-                return;
-            }
-            int amount = request.getInt("amount", 0);
-            if ("withdraw".equals(op)) {
-                if (assistant.stack != null && assistant.stack.amount > 0 && assistant.stack.item != item) {
-                    replyError(command, "hand_busy", "Assistant is carrying " + assistant.stack.item.name
-                            + "; deposit it before withdrawing " + item.name);
-                    return;
-                }
-                int available = building.items == null ? 0 : building.items.get(item);
-                if (available <= 0) {
-                    replyError(command, "item_not_found", "Target building has no " + item.name);
-                    return;
-                }
-                int capacity = assistant.maxAccepted(item) - (assistant.stack == null ? 0 : assistant.stack.amount);
-                int taken = Math.min(Math.min(amount, available), Math.max(0, capacity));
-                if (taken <= 0) {
-                    replyError(command, "hand_full", "Assistant has no capacity for " + item.name);
-                    return;
-                }
-                building.removeStack(item, taken);
-                assistant.addItem(item, taken);
-                reply(command, Jval.newObject().put("item", item.name).put("amount", taken));
-            } else {
-                if (assistant.stack == null || assistant.stack.amount <= 0 || assistant.stack.item != item) {
-                    replyError(command, "item_not_carried", "Assistant is not carrying " + item.name);
-                    return;
-                }
-                int accepted = building.acceptStack(item, Math.min(amount, assistant.stack.amount), assistant);
-                int moved = Math.min(accepted, assistant.stack.amount);
-                if (moved <= 0) {
-                    replyError(command, "receiver_rejects", "Building does not accept " + item.name);
-                    return;
-                }
-                building.handleStack(item, moved, assistant);
-                assistant.stack.amount -= moved;
-                if (assistant.stack.amount <= 0) assistant.clearItem();
-                reply(command, Jval.newObject().put("item", item.name).put("amount", moved));
-            }
+                if ("withdraw".equals(op) || "deposit".equals(op)) {
+            buildActions.handleWithdrawDeposit(command, request, op);
             return;
         }
 
-        if ("configure".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Building building = findBuilding(request);
-            if (building == null) {
-                replyError(command, "building_not_found", "No target building");
-                return;
-            }
-            if (building.team != assistant.team) {
-                replyError(command, "wrong_team", "Target building is not on the assistant's team");
-                return;
-            }
-            if (!building.block.configurable) {
-                replyError(command, "not_configurable", "Target block is not configurable");
-                return;
-            }
-            Object value;
-            try {
-                value = configValue(request.get("value"), building);
-            } catch (ConfigValueException error) {
-                replyError(command, error.code, error.getMessage());
-                return;
-            }
-            try {
-                building.configured(assistant, value);
-            } catch (RuntimeException e) {
-                replyError(command, "configure_failed", e.getMessage() == null ? "configure threw" : e.getMessage());
-                return;
-            }
-            Object applied = building.config();
-            if (!configEquals(value, applied)) {
-                replyError(command, "configure_rejected", "Building did not apply the requested config");
-                return;
-            }
-            reply(command, Jval.newObject()
-                    .put("block", building.block.name)
-                    .put("x", building.tileX())
-                    .put("y", building.tileY())
-                    .put("config", jsonConfig(applied)));
+                if ("configure".equals(op)) {
+            buildActions.handleConfigure(command, request, op);
             return;
         }
 
-        if ("command_units".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            UnitCommand unitCommand = Vars.content.unitCommand(request.getString("command", ""));
-            if (unitCommand == null) {
-                replyError(command, "bad_request", "Unknown unit command");
-                return;
-            }
-            Jval ids = request.get("unitIds");
-            if (ids == null || !ids.isArray()) {
-                replyError(command, "bad_request", "Missing unitIds");
-                return;
-            }
-            Jval target = request.get("target");
-            boolean queue = request.getBool("queue", false);
-            Jval commanded = Jval.newArray();
-            for (Jval idValue : ids.asArray()) {
-                Unit unit = Groups.unit.getByID(idValue.asInt());
-                if (unit == null || unit.dead) {
-                    replyError(command, "unit_not_found", "Unit " + idValue.asInt() + " not found");
-                    return;
-                }
-                if (unit.team != assistant.team) {
-                    replyError(command, "wrong_team", "Unit " + unit.id + " is not on the assistant's team");
-                    return;
-                }
-                if (!(unit.controller() instanceof CommandAI commandAI)) {
-                    replyError(command, "not_commandable", "Unit " + unit.id + " is not CommandAI");
-                    return;
-                }
-                if (!unit.type.allowCommand(unit, unitCommand)) {
-                    replyError(command, "not_commandable", "Unit type does not allow command " + unitCommand.name);
-                    return;
-                }
-                commandAI.command(unitCommand);
-                if (target != null && target.get("x") != null && target.get("y") != null) {
-                    Vec2 position = new Vec2(worldOf(target.get("x").asFloat()), worldOf(target.get("y").asFloat()));
-                    if (queue) {
-                        commandAI.commandQueue(position);
-                    } else {
-                        commandAI.commandPosition(position);
-                    }
-                } else if (target != null && target.get("unitId") != null) {
-                    Unit targetUnit = Groups.unit.getByID(target.get("unitId").asInt());
-                    if (targetUnit == null || targetUnit.dead) {
-                        replyError(command, "target_not_found", "Target unit not found");
-                        return;
-                    }
-                    commandAI.commandTarget(targetUnit);
-                } else if (target != null && target.get("buildingId") != null) {
-                    Building targetBuilding = findBuilding(target);
-                    if (targetBuilding == null || !targetBuilding.isValid()) {
-                        replyError(command, "target_not_found", "Target building not found");
-                        return;
-                    }
-                    commandAI.commandTarget(targetBuilding);
-                }
-                commanded.add(unit.id);
-            }
-            reply(command, Jval.newObject().put("commanded", commanded));
+                if ("command_units".equals(op)) {
+            unitActions.handleCommandUnits(command, request, op);
             return;
         }
 
-        if ("boost".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (!assistant.type.canBoost) {
-                replyError(command, "cannot_boost", "Assistant body type cannot boost");
-                return;
-            }
-            boolean enabled = request.getBool("enabled", true);
-            if (controller != null) controller.boosting = enabled;
-            assistant.updateBoosting(enabled);
-            reply(command, Jval.newObject()
-                    .put("enabled", enabled)
-                    .put("canBoost", assistant.type.canBoost));
+                if ("boost".equals(op)) {
+            unitActions.handleBoost(command, request, op);
             return;
         }
 
-        if ("pickup_payload".equals(op)) {
-            if (!(assistant instanceof Payloadc payloadc)) {
-                replyError(command, "not_payload_capable", "Assistant body has no payload controller");
-                return;
-            }
-            Jval target = request.get("target");
-            if (target == null) target = request;
-            Unit targetUnit = findUnit(target);
-            Building targetBuilding = targetUnit == null ? findBuilding(target) : null;
-            if (targetUnit == null && targetBuilding == null) {
-                replyError(command, "target_not_found", "Payload target not found");
-                return;
-            }
-            if (targetUnit == assistant) {
-                replyError(command, "bad_target", "Cannot pick up the assistant's own body");
-                return;
-            }
-            int before = payloadc.payloads().size;
-            boolean accepted;
-            String kind;
-            if (targetUnit != null) {
-                accepted = payloadc.canPickup(targetUnit);
-                kind = "unit";
-                if (accepted) payloadc.pickup(targetUnit);
-            } else {
-                accepted = payloadc.canPickup(targetBuilding);
-                kind = "building";
-                if (accepted) payloadc.pickup(targetBuilding);
-            }
-            if (!accepted) {
-                replyError(command, "cannot_pickup", "Payload cannot be picked up by this body");
-                return;
-            }
-            if (payloadc.payloads().size <= before) {
-                replyError(command, "pickup_failed", "Payload was accepted but not added");
-                return;
-            }
-            reply(command, Jval.newObject()
-                    .put("kind", kind)
-                    .put("payloads", payloadJson(assistant))
-                    .put("payloadUsed", payloadc.payloadUsed()));
+                if ("pickup_payload".equals(op)) {
+            unitActions.handlePickupPayload(command, request, op);
             return;
         }
 
-        if ("drop_payload".equals(op)) {
-            if (!(assistant instanceof Payloadc payloadc)) {
-                replyError(command, "not_payload_capable", "Assistant body has no payload controller");
-                return;
-            }
-            if (!payloadc.hasPayload()) {
-                replyError(command, "no_payload", "Assistant is not carrying a payload");
-                return;
-            }
-            int before = payloadc.payloads().size;
-            if (!payloadc.dropLastPayload() || payloadc.payloads().size >= before) {
-                replyError(command, "drop_failed", "Payload could not be dropped at the current position");
-                return;
-            }
-            reply(command, Jval.newObject()
-                    .put("payloads", payloadJson(assistant))
-                    .put("payloadUsed", payloadc.payloadUsed()));
+                if ("drop_payload".equals(op)) {
+            unitActions.handleDropPayload(command, request, op);
             return;
         }
 
-        if ("set_stance".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            UnitStance stance = findStance(request.getString("stance", ""));
-            if (stance == null) {
-                replyError(command, "bad_request", "Unknown stance");
-                return;
-            }
-            Jval ids = request.get("unitIds");
-            if (ids == null || !ids.isArray()) {
-                replyError(command, "bad_request", "Missing unitIds");
-                return;
-            }
-            Jval changed = Jval.newArray();
-            for (Jval idValue : ids.asArray()) {
-                Unit unit = Groups.unit.getByID(idValue.asInt());
-                if (unit == null || unit.dead) {
-                    replyError(command, "unit_not_found", "Unit " + idValue.asInt() + " not found");
-                    return;
-                }
-                if (unit.team != assistant.team) {
-                    replyError(command, "wrong_team", "Unit " + unit.id + " is not on the assistant's team");
-                    return;
-                }
-                if (!(unit.controller() instanceof CommandAI commandAI)) {
-                    replyError(command, "not_commandable", "Unit " + unit.id + " is not CommandAI");
-                    return;
-                }
-                commandAI.setStance(stance);
-                changed.add(unit.id);
-            }
-            reply(command, Jval.newObject().put("units", changed).put("stance", stance.name));
+                if ("set_stance".equals(op)) {
+            unitActions.handleSetStance(command, request, op);
             return;
         }
 
-        if ("stop".equals(op)) {
-            if (controller != null) {
-                controller.target = null;
-                controller.attackEntity = null;
-                controller.attackPosition = null;
-                controller.followTarget = null;
-            }
-            int cancelled = 0;
-            for (Op result : ops.values()) {
-                if ("running".equals(result.status) || "queued".equals(result.status)) {
-                    result.status = "cancelled";
-                    result.progress = 0f;
-                    result.data = Jval.newObject().put("code", "stopped");
-                    cancelled++;
-                }
-            }
-            if (assistant != null) {
-                assistant.clearBuilding();
-                assistant.mineTile = null;
-                assistant.isShooting = false;
-            }
-            clearControlledBuildingTargets();
-            reply(command, Jval.newObject().put("stopped", true).put("cancelled", cancelled));
+                if ("stop".equals(op)) {
+            unitActions.handleStop(command, request, op);
             return;
         }
 
-        if ("get_queue".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            reply(command, buildQueueJson());
+                if ("get_queue".equals(op)) {
+            readActions.handleGetQueue(command, request, op);
             return;
         }
 
-        if ("get_flow".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            int window = Math.max(1, Math.min(60, request.getInt("window", 5)));
-            Jval targetValue = request.get("target");
-            if (targetValue != null && targetValue.isObject()) {
-                Building targetBuilding = findBuilding(targetValue);
-                if (targetBuilding == null) {
-                    replyError(command, "target_not_found", "No visible target building");
-                    return;
-                }
-                reply(command, buildingFlowJson(registerBuildingFlow(targetBuilding), window));
-                return;
-            }
-            String target = targetValue == null ? "team" : targetValue.asString();
-            if (!target.equals("team") && !target.equals("core")) {
-                replyError(command, "unsupported_target", "get_flow supports target=team|core or target:{x,y}|{buildingId}");
-                return;
-            }
-            reply(command, flowJson(target, window));
+                if ("get_flow".equals(op)) {
+            readActions.handleGetFlow(command, request, op);
             return;
         }
 
-        if ("pause_queue".equals(op) || "resume_queue".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            boolean pause = "pause_queue".equals(op);
-            assistant.updateBuilding(!pause);
-            Jval result = buildQueueJson();
-            result.put("paused", pause);
-            reply(command, result);
+                if ("pause_queue".equals(op) || "resume_queue".equals(op)) {
+            buildActions.handlePauseQueueResumeQueue(command, request, op);
             return;
         }
 
-        if ("clear_queue".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            String mode = request.getString("mode", "all");
-            if (!mode.equals("all") && !mode.equals("build") && !mode.equals("deconstruct")) {
-                replyError(command, "bad_request", "mode must be all, build, or deconstruct");
-                return;
-            }
-            if (request.getBool("removePartial", false)) {
-                replyError(command, "bad_request", "removePartial is not allowed; use deconstruct for construction sites");
-                return;
-            }
-            java.util.List<BuildPlan> kept = new java.util.ArrayList<>();
-            Jval cleared = Jval.newArray();
-            Jval sites = Jval.newArray();
-            for (BuildPlan plan : assistant.plans()) {
-                boolean deconstruct = plan.breaking;
-                boolean match = mode.equals("all") || (mode.equals("deconstruct") == deconstruct);
-                if (!match) {
-                    kept.add(plan);
-                    continue;
-                }
-                Tile tile = Vars.world.tiles.in(plan.x, plan.y) ? Vars.world.tile(plan.x, plan.y) : null;
-                Jval entry = Jval.newObject()
-                        .put("x", plan.x).put("y", plan.y)
-                        .put("mode", deconstruct ? "deconstruct" : "build")
-                        .put("block", plan.block == null
-                                ? (tile == null ? "" : tile.block().name)
-                                : plan.block.name);
-                cleared.add(entry);
-                if (tile != null && tile.build instanceof ConstructBlock.ConstructBuild construction
-                        && (deconstruct == construction.activeDeconstruct)) {
-                    sites.add(Jval.newObject()
-                            .put("x", plan.x).put("y", plan.y)
-                            .put("targetBlock", construction.current == null ? "air" : construction.current.name)
-                            .put("progress", construction.progress)
-                            .put("state", "abandoned"));
-                }
-            }
-            assistant.plans().clear();
-            for (BuildPlan plan : kept) assistant.plans().addLast(plan);
-            if (kept.isEmpty()) assistant.clearBuilding();
-            reply(command, Jval.newObject()
-                    .put("cleared", cleared)
-                    .put("clearedCount", cleared.asArray().size)
-                    .put("abandonedConstructions", sites)
-                    .put("keptCount", kept.size())
-                    .put("removePartial", false)
-                    .put("paused", !assistant.updateBuilding()));
+                if ("clear_queue".equals(op)) {
+            buildActions.handleClearQueue(command, request, op);
             return;
         }
 
-        if ("spawn_ally".equals(op)) {
-            // Probe/debug helper for command tests; not part of the MCP surface.
-            UnitType type = Vars.content.unit(request.getString("type", "dagger"));
-            if (type == null) {
-                replyError(command, "not_found", "Unknown unit type");
-                return;
-            }
-            Team team = assistant == null ? Vars.state.rules.defaultTeam : assistant.team;
-            float x = request.getFloat("x", assistant == null ? 0f : assistant.x + 24f);
-            float y = request.getFloat("y", assistant == null ? 0f : assistant.y);
-            Unit unit = type.create(team);
-            unit.x = x;
-            unit.y = y;
-            unit.health = type.health;
-            unit.maxHealth = type.health;
-            unit.add();
-            reply(command, Jval.newObject()
-                    .put("id", unit.id)
-                    .put("type", type.name)
-                    .put("controller", unit.controller().getClass().getSimpleName()));
+                if ("spawn_ally".equals(op)) {
+            debugActions.handleSpawnAlly(command, request, op);
             return;
         }
 
-        if ("set_type_player_controllable".equals(op)) {
-            // Probe/debug helper for possession/type tests; not part of the MCP surface.
-            UnitType type = Vars.content.unit(request.getString("name", ""));
-            if (type == null) {
-                replyError(command, "not_found", "Unknown unit type");
-                return;
-            }
-            type.playerControllable = request.getBool("allowed", true);
-            reply(command, Jval.newObject().put("name", type.name).put("playerControllable", type.playerControllable));
+                if ("set_type_player_controllable".equals(op)) {
+            debugActions.handleSetTypePlayerControllable(command, request, op);
             return;
         }
 
-        if ("list_unit_types".equals(op)) {
-            // Probe/debug helper for possession/type tests; not part of the MCP surface.
-            Jval units = Jval.newArray();
-            for (UnitType type : Vars.content.units()) {
-                units.add(Jval.newObject()
-                        .put("name", type.name)
-                        .put("playerControllable", type.playerControllable)
-                        .put("health", type.health));
-            }
-            reply(command, Jval.newObject().put("units", units));
+                if ("list_unit_types".equals(op)) {
+            readActions.handleListUnitTypes(command, request, op);
             return;
         }
 
-        if ("set_possession_allowed".equals(op)) {
-            // Probe/debug helper for rule-guard tests; not part of the MCP surface.
-            Vars.state.rules.possessionAllowed = request.getBool("allowed", true);
-            reply(command, Jval.newObject().put("possessionAllowed", Vars.state.rules.possessionAllowed));
+                if ("set_possession_allowed".equals(op)) {
+            debugActions.handleSetPossessionAllowed(command, request, op);
             return;
         }
 
-        if ("set_pause_disabled".equals(op)) {
-            // Probe/debug helper for pause-rule tests; not part of the MCP surface.
-            Vars.state.rules.pauseDisabled = request.getBool("disabled", true);
-            reply(command, Jval.newObject().put("pauseDisabled", Vars.state.rules.pauseDisabled));
+                if ("set_pause_disabled".equals(op)) {
+            debugActions.handleSetPauseDisabled(command, request, op);
             return;
         }
 
-        if ("rotate_data_token".equals(op)) {
-            // Debug/security helper: invalidate the old read-only data token and
-            // publish the new one through the 0600 discovery file.
-            dataToken = UUID.randomUUID().toString();
-            dataTokenExpires = System.currentTimeMillis()
-                    + Long.parseLong(System.getenv().getOrDefault("PROBE_DATA_TOKEN_TTL_MS", "3600000"));
-            writeDiscovery();
-            reply(command, Jval.newObject()
-                    .put("dataToken", dataToken)
-                    .put("dataTokenExpires", dataTokenExpires)
-                    .put("dataBaseUrl", dataBaseUrl));
+                if ("rotate_data_token".equals(op)) {
+            metaActions.handleRotateDataToken(command, request, op);
             return;
         }
 
-        if ("start_wave".equals(op)) {
-            // Probe/debug helper for survival-wave tests; not part of the MCP surface.
-            Vars.state.rules.waves = true;
-            Vars.state.rules.waveTimer = true;
-            Vars.state.wavetime = 0f;
-            reply(command, Jval.newObject()
-                    .put("wave", Vars.state.wave)
-                    .put("wavetime", Vars.state.wavetime)
-                    .put("spawnGroups", Vars.state.rules.spawns == null ? 0 : Vars.state.rules.spawns.size));
+                if ("start_wave".equals(op)) {
+            debugActions.handleStartWave(command, request, op);
             return;
         }
 
-        if ("set_core_items".equals(op)) {
-            // Probe/debug helper for resource-failure tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Item item = Vars.content.item(request.getString("item", ""));
-            if (item == null) {
-                replyError(command, "not_found", "Unknown item");
-                return;
-            }
-            int amount = Math.max(0, request.getInt("amount", 0));
-            assistant.team.items().set(item, amount);
-            reply(command, Jval.newObject().put("item", item.name).put("amount", amount));
+                if ("set_core_items".equals(op)) {
+            debugActions.handleSetCoreItems(command, request, op);
             return;
         }
 
-        if ("give".equals(op)) {
-            // Probe/debug helper for configuring/building tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            CoreBuild core = assistant.closestCore();
-            if (core == null) {
-                replyError(command, "not_found", "No core for assistant");
-                return;
-            }
-            Item item = Vars.content.item(request.getString("item", ""));
-            if (item == null) {
-                replyError(command, "not_found", "Unknown item");
-                return;
-            }
-            int amount = request.getInt("amount", 0);
-            core.items.add(item, amount);
-            reply(command, Jval.newObject().put("item", item.name).put("amount", amount));
+                if ("give".equals(op)) {
+            debugActions.handleGive(command, request, op);
             return;
         }
 
-        if ("remove_unit".equals(op)) {
-            // Probe/debug helper for follow target tests; not part of the MCP surface.
-            Unit targetUnit = findUnit(request);
-            if (targetUnit == null) {
-                replyError(command, "unit_not_found", "Target unit not found");
-                return;
-            }
-            int id = targetUnit.id;
-            targetUnit.remove();
-            reply(command, Jval.newObject().put("unitId", id).put("removed", true));
+                if ("remove_unit".equals(op)) {
+            debugActions.handleRemoveUnit(command, request, op);
             return;
         }
 
-        if ("kill_assistant".equals(op)) {
-            // Probe/debug helper for death/respawn tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            autoRespawn = false;
-            int id = assistant.id;
-            assistant.kill();
-            reply(command, Jval.newObject().put("unitId", id).put("dead", assistant.dead));
+                if ("kill_assistant".equals(op)) {
+            debugActions.handleKillAssistant(command, request, op);
             return;
         }
 
-        if ("set_health".equals(op)) {
-            // Probe/debug helper for retreat tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            float health = Math.max(0f, Math.min(assistant.maxHealth, request.getFloat("health", 1f)));
-            assistant.health = health;
-            reply(command, Jval.newObject().put("unitId", assistant.id).put("health", assistant.health));
+                if ("set_health".equals(op)) {
+            debugActions.handleSetHealth(command, request, op);
             return;
         }
 
-        if ("destroy_core".equals(op)) {
-            // Probe/debug helper for no-core respawn tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            int coreId = request.getInt("coreId", -1);
-            CoreBuild targetCore = findTeamCore(coreId);
-            if (targetCore == null) {
-                replyError(command, "core_not_found", "No team core with id " + coreId);
-                return;
-            }
-            targetCore.kill();
-            reply(command, Jval.newObject().put("coreId", coreId).put("removed", true));
+                if ("destroy_core".equals(op)) {
+            debugActions.handleDestroyCore(command, request, op);
             return;
         }
 
-        if ("possess".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (!Vars.state.rules.possessionAllowed) {
-                replyError(command, "possession_disabled", "Possession is disabled in the current rules");
-                return;
-            }
-            if (possessing) {
-                replyError(command, "already_possessing", "Assistant is already possessing a body");
-                return;
-            }
-            Unit target = findUnit(request);
-            if (target == null || target.dead) {
-                replyError(command, "unit_not_found", "Target unit not found");
-                return;
-            }
-            if (target == assistant) {
-                replyError(command, "bad_target", "Cannot possess the assistant's own body");
-                return;
-            }
-            if (target.team != assistant.team) {
-                replyError(command, "wrong_team", "Target unit is not on the assistant's team");
-                return;
-            }
-            if (target.isPlayer() || !target.isAI()) {
-                replyError(command, "not_possessable", "Target unit is not an AI body");
-                return;
-            }
-            if (!target.type.playerControllable) {
-                replyError(command, "not_possessable", "Target unit type is not player-controllable");
-                return;
-            }
-
-            Unit oldHome = homeBody;
-            savedController = target.controller();
-            target.controller(controller);
-            controller.unit(target);
-            controller.target = null;
-            controller.attackEntity = null;
-            controller.attackPosition = null;
-            controller.followTarget = null;
-            assistant = target;
-            homeBody = null;
-            possessing = true;
-            if (oldHome != null) {
-                Call.unitDespawn(oldHome);
-            }
-            reply(command, Jval.newObject()
-                    .put("unitId", target.id)
-                    .put("type", target.type.name)
-                    .put("homeBodyRemoved", oldHome == null ? -1 : oldHome.id));
+                if ("possess".equals(op)) {
+            unitActions.handlePossess(command, request, op);
             return;
         }
 
-        if ("control_building".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (controllingBuilding) {
-                replyError(command, "already_controlling_building", "Assistant is already controlling a building");
-                return;
-            }
-            Building building = findBuilding(request);
-            if (building == null) {
-                replyError(command, "building_not_found", "No target building");
-                return;
-            }
-            if (building.team != assistant.team) {
-                replyError(command, "wrong_team", "Target building is not on the assistant's team");
-                return;
-            }
-            if (!(building instanceof ControlBlock controlBlock)) {
-                replyError(command, "not_controllable", "Target block does not implement ControlBlock");
-                return;
-            }
-            if (!controlBlock.canControl()) {
-                replyError(command, "not_controllable", "Target block is not player-controllable");
-                return;
-            }
-            Unit pseudo = controlBlock.unit();
-            if (pseudo == null) {
-                replyError(command, "not_controllable", "ControlBlock did not create a pseudo-unit");
-                return;
-            }
-            controlledBuilding = building;
-            controllingBuilding = true;
-            savedBuildingController = pseudo.controller();
-            reply(command, Jval.newObject()
-                    .put("mode", "building")
-                    .put("buildingId", building.id)
-                    .put("block", building.block.name)
-                    .put("x", building.tileX())
-                    .put("y", building.tileY())
-                    .put("unitId", pseudo.id)
-                    .put("unitType", pseudo.type == null ? "" : pseudo.type.name));
+                if ("control_building".equals(op)) {
+            unitActions.handleControlBuilding(command, request, op);
             return;
         }
 
-        if ("release_building".equals(op)) {
-            if (!controllingBuilding || controlledBuilding == null) {
-                replyError(command, "not_controlling_building", "Assistant is not controlling a building");
-                return;
-            }
-            Building building = controlledBuilding;
-            if (building instanceof Turret.TurretBuild turret) {
-                turret.target = null;
-                turret.targetPos.setZero();
-                turret.logicShooting = false;
-                turret.logicControlTime = -1f;
-                turret.isShooting = false;
-            }
-            if (building instanceof ControlBlock controlBlock) {
-                Unit pseudo = controlBlock.unit();
-                if (pseudo != null && savedBuildingController != null) {
-                    pseudo.controller(savedBuildingController);
-                }
-            }
-            controlledBuilding = null;
-            controllingBuilding = false;
-            savedBuildingController = null;
-            reply(command, Jval.newObject()
-                    .put("releasedBuildingId", building.id)
-                    .put("block", building.block.name));
+                if ("release_building".equals(op)) {
+            unitActions.handleReleaseBuilding(command, request, op);
             return;
         }
 
-        if ("release".equals(op)) {
-            if (!possessing || assistant == null) {
-                replyError(command, "not_possessing", "Assistant is not possessing a body");
-                return;
-            }
-            Unit target = assistant;
-            if (savedController != null) {
-                target.controller(savedController);
-            } else {
-                target.controller(new IdleController());
-            }
-            possessing = false;
-            assistant = null;
-            homeBody = null;
-            controller = null;
-            savedController = null;
-            ensureAssistant();
-            if (assistant == null) {
-                replyError(command, "no_core", "Released body but no core is available for a home body");
-                return;
-            }
-            reply(command, Jval.newObject()
-                    .put("releasedUnitId", target.id)
-                    .put("homeUnitId", assistant.id)
-                    .put("homeType", assistant.type.name));
+                if ("release".equals(op)) {
+            unitActions.handleRelease(command, request, op);
             return;
         }
 
-        if ("respawn".equals(op)) {
-            autoRespawn = true;
-            if (!possessing && assistant != null && !assistant.dead) {
-                replyError(command, "assistant_alive", "Assistant body is alive");
-                return;
-            }
-            int coreId = request.getInt("coreId", -1);
-            CoreBuild requestedCore = coreId < 0 ? null : findTeamCore(coreId);
-            if (coreId >= 0 && requestedCore == null) {
-                replyError(command, "core_not_found", "No team core with id " + coreId);
-                return;
-            }
-            if (requestedCore != null && !((CoreBlock) requestedCore.block).allowSpawn) {
-                replyError(command, "core_cannot_spawn", "Core does not allow spawn");
-                return;
-            }
-            if (possessing) {
-                Unit borrowed = assistant;
-                if (borrowed != null) {
-                    if (savedController != null) {
-                        borrowed.controller(savedController);
-                    } else {
-                        borrowed.controller(new IdleController());
-                    }
-                }
-                possessing = false;
-                savedController = null;
-                assistant = null;
-                homeBody = null;
-                controller = null;
-            }
-            if (requestedCore != null) {
-                spawnAssistantAt(requestedCore);
-            } else {
-                ensureAssistant();
-            }
-            if (assistant == null || assistant.dead || !assistant.isValid() || !assistant.isAdded()) {
-                replyError(command, "no_core", "No core is available for respawn");
-                return;
-            }
-            reply(command, Jval.newObject()
-                    .put("unitId", assistant.id)
-                    .put("type", assistant.type.name)
-                    .put("health", assistant.health)
-                    .put("coreId", requestedCore == null ? -1 : requestedCore.id));
+                if ("respawn".equals(op)) {
+            unitActions.handleRespawn(command, request, op);
             return;
         }
 
-        if ("list_controllable_blocks".equals(op)) {
-            Jval blocks = Jval.newArray();
-            for (Block block : Vars.content.blocks()) {
-                if (block instanceof Turret turret) {
-                    blocks.add(Jval.newObject()
-                            .put("name", turret.name)
-                            .put("playerControllable", turret.playerControllable));
-                }
-            }
-            reply(command, Jval.newObject().put("blocks", blocks));
+                if ("list_controllable_blocks".equals(op)) {
+            readActions.handleListControllableBlocks(command, request, op);
             return;
         }
 
-        if ("spawn_ally_building".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Block block = Vars.content.block(request.getString("block", "duo"));
-            if (block == null) {
-                replyError(command, "not_found", "Unknown block");
-                return;
-            }
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Tile tile = Vars.world.tile(x, y);
-            if (tile.build != null || !tile.block().isAir()) {
-                replyError(command, "occupied", "Tile is not empty");
-                return;
-            }
-            tile.setBlock(block, assistant.team, 0);
-            Building building = tile.build;
-            reply(command, Jval.newObject()
-                    .put("buildingId", building == null ? -1 : building.id)
-                    .put("block", block.name)
-                    .put("x", x)
-                    .put("y", y)
-                    .put("health", building == null ? 0 : building.health));
+                if ("spawn_ally_building".equals(op)) {
+            debugActions.handleSpawnAllyBuilding(command, request, op);
             return;
         }
 
-        if ("spawn_enemy_building".equals(op)) {
-            // Probe/debug helper for attack tests; not part of the MCP surface.
-            Block block = Vars.content.block(request.getString("block", "container"));
-            if (block == null) {
-                replyError(command, "not_found", "Unknown block");
-                return;
-            }
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Tile tile = Vars.world.tile(x, y);
-            if (!request.getBool("force", false) && (tile.build != null || !tile.block().isAir())) {
-                replyError(command, "occupied", "Tile is not empty");
-                return;
-            }
-            Team team = assistant != null && assistant.team == Team.crux ? Team.sharded : Team.crux;
-            tile.setBlock(block, team, 0);
-            Building building = tile.build;
-            reply(command, Jval.newObject()
-                    .put("buildingId", building == null ? -1 : building.id)
-                    .put("block", block.name)
-                    .put("x", x)
-                    .put("y", y)
-                    .put("health", building == null ? 0 : building.health));
+                if ("spawn_enemy_building".equals(op)) {
+            debugActions.handleSpawnEnemyBuilding(command, request, op);
             return;
         }
 
-        if ("spawn_ally_core".equals(op)) {
-            // Probe/debug helper for multi-core respawn tests; not part of the MCP surface.
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Block block = Vars.content.block(request.getString("block", "core-shard"));
-            if (!(block instanceof CoreBlock)) {
-                replyError(command, "bad_block", "Block is not a core");
-                return;
-            }
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Tile tile = Vars.world.tile(x, y);
-            Team team = assistant.team;
-            if (tile.build != null || !tile.block().isAir()) {
-                replyError(command, "occupied", "Tile is not empty");
-                return;
-            }
-            tile.setBlock(block, team, 0);
-            if (!(tile.build instanceof CoreBuild)) {
-                replyError(command, "core_not_created", "Core build was not created");
-                return;
-            }
-            CoreBuild core = (CoreBuild) tile.build;
-            reply(command, Jval.newObject()
-                    .put("coreId", core.id)
-                    .put("block", block.name)
-                    .put("x", x)
-                    .put("y", y)
-                    .put("allowSpawn", ((CoreBlock) block).allowSpawn));
+                if ("spawn_ally_core".equals(op)) {
+            debugActions.handleSpawnAllyCore(command, request, op);
             return;
         }
 
-        if ("get_tech_tree".equals(op)) {
-            Team team = assistant == null ? Vars.state.rules.defaultTeam : assistant.team;
-            String name = request.getString("content", "");
-            boolean flat = request.getBool("flat", false);
-            int offset = Math.max(0, request.getInt("offset", 0));
-            int limit = Math.max(1, Math.min(500, request.getInt("limit", 128)));
-            java.util.List<TechTree.TechNode> matches = new ArrayList<>();
-            java.util.Set<TechTree.TechNode> seen = new java.util.HashSet<>();
-            if (!name.trim().isEmpty()) {
-                UnlockableContent content = findResearchable(name);
-                if (content == null) {
-                    replyError(command, "not_found", "Unknown content " + name);
-                    return;
-                }
-                TechTree.TechNode node = content.techNode;
-                if (node == null) {
-                    replyError(command, "not_in_tech_tree", "Content is not in the tech tree: " + name);
-                    return;
-                }
-                collectTechList(node, matches, seen, limit);
-            } else if (flat) {
-                for (TechTree.TechNode node : TechTree.all) matches.add(node);
-            } else {
-                for (TechTree.TechNode root : TechTree.roots) {
-                    collectTechList(root, matches, seen, limit);
-                    if (matches.size() >= limit) break;
-                }
-            }
-            int total = matches.size();
-            int start = Math.min(offset, total);
-            int end = Math.min(start + limit, total);
-            Jval nodes = Jval.newArray();
-            for (int i = start; i < end; i++) nodes.add(techNodeJson(matches.get(i), team));
-            reply(command, Jval.newObject()
-                    .put("nodes", nodes)
-                    .put("count", nodes.asArray().size)
-                    .put("returned", nodes.asArray().size)
-                    .put("total", total)
-                    .put("offset", offset)
-                    .put("nextOffset", end < total ? end : -1)
-                    .put("truncated", end < total));
+                if ("get_tech_tree".equals(op)) {
+            readActions.handleGetTechTree(command, request, op);
             return;
         }
 
-        if ("research".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            String name = request.getString("content", request.getString("block", request.getString("unit", "")));
-            UnlockableContent content = findResearchable(name);
-            if (content == null) {
-                replyError(command, "not_researchable", "Unknown or non-researchable content: " + name);
-                return;
-            }
-            if (content.unlockedNowHost()) {
-                replyError(command, "already_unlocked", "Content is already unlocked: " + content.name);
-                return;
-            }
-            TechTree.TechNode node = content.techNode;
-            if (node != null && node.parent != null && node.parent.content != null
-                    && !node.parent.content.unlockedNowHost()) {
-                replyError(command, "parent_locked",
-                        "Parent node is not researched: " + node.parent.content.name);
-                return;
-            }
-            if (node != null && node.objectives != null) {
-                for (var objective : node.objectives) {
-                    try {
-                        if (objective != null && !objective.complete()) {
-                            replyError(command, "objectives_incomplete",
-                                    "Tech tree objective is not complete: " + objective.display());
-                            return;
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            ItemStack[] cost = researchCost(content);
-            if (cost == null || cost.length == 0) {
-                replyError(command, "no_research_cost", "Content has no research cost: " + content.name);
-                return;
-            }
-            if (!assistant.team.items().has(cost)) {
-                replyError(command, "insufficient_resources", "Core lacks research cost for " + content.name);
-                return;
-            }
-            for (ItemStack stack : cost) assistant.team.items().remove(stack.item, stack.amount);
-            content.unlock();
-            Events.fire(new EventType.ResearchEvent(content));
-            reply(command, Jval.newObject()
-                    .put("content", content.name)
-                    .put("researched", content.unlockedNowHost())
-                    .put("spent", stacksJson(cost))
-                    .put("parentsUnlocked", 0));
+                if ("research".equals(op)) {
+            buildActions.handleResearch(command, request, op);
             return;
         }
 
-        if ("deconstruct".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (!assistant.canBuild()) {
-                replyError(command, "cannot_build", "Assistant body has buildSpeed <= 0");
-                return;
-            }
-            Jval targets = request.get("targets");
-            Jval area = request.get("area");
-            boolean areaSelection = false;
-            if (targets == null && area != null && area.isObject()) {
-                int ax = area.getInt("x", Integer.MIN_VALUE);
-                int ay = area.getInt("y", Integer.MIN_VALUE);
-                int aw = area.getInt("w", area.getInt("width", -1));
-                int ah = area.getInt("h", area.getInt("height", -1));
-                if (aw <= 0 || ah <= 0) {
-                    replyError(command, "bad_request", "deconstruct area requires x/y/w/h in tile units");
-                    return;
-                }
-                targets = Jval.newArray();
-                areaSelection = true;
-                for (int yy = ay; yy < ay + ah; yy++) {
-                    for (int xx = ax; xx < ax + aw; xx++) {
-                        if (!Vars.world.tiles.in(xx, yy)) continue;
-                        Tile candidate = Vars.world.tile(xx, yy);
-                        if (candidate == null || candidate.block() == Blocks.air) continue;
-                        if (!Build.validBreak(assistant.team, xx, yy)) continue;
-                        targets.add(Jval.newObject().put("x", xx).put("y", yy));
-                    }
-                }
-            } else if (targets == null && request.get("x") != null && request.get("y") != null) {
-                targets = Jval.newArray().add(Jval.newObject()
-                        .put("x", request.getInt("x", 0))
-                        .put("y", request.getInt("y", 0)));
-            }
-            if (targets == null || !targets.isArray() || targets.asArray().isEmpty()) {
-                replyError(command, "bad_request", "deconstruct requires targets[] or area {x,y,w,h}");
-                return;
-            }
-            boolean allowPartial = areaSelection || request.getBool("allowPartial", request.getBool("skipMissing", false));
-            Jval planned = Jval.newArray();
-            Jval skipped = Jval.newArray();
-            for (Jval target : targets.asArray()) {
-                int x = target.get("x").asInt();
-                int y = target.get("y").asInt();
-                Tile targetTile = Vars.world.tiles.in(x, y) ? Vars.world.tile(x, y) : null;
-                if (targetTile != null && targetTile.build != null) {
-                    // A multi-tile building is addressed by its origin.
-                    x = targetTile.build.tile.x;
-                    y = targetTile.build.tile.y;
-                    targetTile = Vars.world.tile(x, y);
-                }
-                if (targetTile == null || targetTile.block() == Blocks.air) {
-                    if (allowPartial) {
-                        skipped.add(Jval.newObject().put("x", x).put("y", y)
-                                .put("reason", "building_not_found"));
-                        continue;
-                    }
-                    replyError(command, "building_not_found", "No building or breakable prop at " + x + "," + y);
-                    return;
-                }
-                if (!Build.validBreak(assistant.team, x, y)) {
-                    if (allowPartial) {
-                        skipped.add(Jval.newObject().put("x", x).put("y", y)
-                                .put("reason", "invalid_deconstruct")
-                                .put("block", targetTile.block().name));
-                        continue;
-                    }
-                    replyError(command, "invalid_deconstruct", "Build.validBreak returned false at " + x + "," + y
-                            + " (" + targetTile.block().name + ")");
-                    return;
-                }
-                assistant.addBuild(new BuildPlan(x, y));
-                planned.add(Jval.newObject().put("x", x).put("y", y).put("block", targetTile.block().name));
-            }
-            if (planned.asArray().isEmpty()) {
-                replyError(command, "building_not_found", "No valid deconstruct targets");
-                return;
-            }
-            Op result = newOp("deconstruct");
-            result.status = "running";
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", request.get("timeoutTicks") == null ? 1200 : 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.targetTiles = planned;
-            result.data = Jval.newObject()
-                    .put("targets", planned)
-                    .put("skipped", skipped)
-                    .put("requested", targets.asArray().size)
-                    .put("areaSelection", areaSelection);
-            reply(command, result.toJson());
+                if ("deconstruct".equals(op)) {
+            buildActions.handleDeconstruct(command, request, op);
             return;
         }
 
-        if ("repair".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            // Mindustry exposes repair only to bodies with a healing weapon
-            // (UnitType.canHeal); Alpha/Beta/Gamma on Serpulo are builders,
-            // not medics. Do not grant a repair ability the body does not have.
-            if (!assistant.type.canHeal) {
-                replyError(command, "cannot_repair", "Assistant body has no healing weapon/repair ability");
-                return;
-            }
-            Building building = findBuilding(request);
-            if (building == null) {
-                replyError(command, "building_not_found", "No target building");
-                return;
-            }
-            if (building.team != assistant.team) {
-                replyError(command, "wrong_team", "Target building is not on the assistant's team");
-                return;
-            }
-            if (building.health >= building.block.health) {
-                replyError(command, "already_full", "Target building is already at full health");
-                return;
-            }
-            if (Math.hypot(building.x - assistant.x, building.y - assistant.y) > assistant.type.buildRange) {
-                replyError(command, "out_of_range", "Target building is outside buildRange");
-                return;
-            }
-            Op result = newOp("repair");
-            result.status = "running";
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", request.get("timeoutTicks") == null ? 1200 : 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.targetBuilding = building;
-            result.targetPosition = new Vec2(building.x, building.y);
-            result.data = Jval.newObject()
-                    .put("x", building.tile.x)
-                    .put("y", building.tile.y)
-                    .put("health", building.health)
-                    .put("maxHealth", building.block.health);
-            reply(command, result.toJson());
+                if ("repair".equals(op)) {
+            buildActions.handleRepair(command, request, op);
             return;
         }
 
-        if ("cancel".equals(op)) {
-            String opId = request.getString("opId", "");
-            int cancelled = 0;
-            for (Op result : ops.values()) {
-                if (!opId.isEmpty() && !opId.equals(result.id)) continue;
-                if ("running".equals(result.status) || "queued".equals(result.status)) {
-                    result.status = "cancelled";
-                    result.progress = 0f;
-                    cancelled++;
-                    if (controller != null) {
-                        if ("move".equals(result.kind)) controller.target = null;
-                        if ("attack".equals(result.kind)) {
-                            controller.attackEntity = null;
-                            controller.attackPosition = null;
-                            if (assistant != null) assistant.isShooting = false;
-                        }
-                        if ("follow".equals(result.kind)) controller.followTarget = null;
-                        if ("mine".equals(result.kind)) {
-                            if (assistant != null) assistant.mineTile = null;
-                        }
-                        if ("build".equals(result.kind) || "deconstruct".equals(result.kind) || "repair".equals(result.kind)) {
-                            if (assistant != null) assistant.clearBuilding();
-                        }
-                    }
-                }
-            }
-            if (opId.isEmpty()) {
-                if (assistant != null) {
-                    assistant.clearBuilding();
-                    assistant.mineTile = null;
-                    assistant.isShooting = false;
-                }
-                if (controller != null) {
-                    controller.target = null;
-                    controller.attackEntity = null;
-                    controller.attackPosition = null;
-                    controller.followTarget = null;
-                }
-                clearControlledBuildingTargets();
-            }
-            reply(command, Jval.newObject().put("cancelled", cancelled).put("opId", opId));
+                if ("cancel".equals(op)) {
+            unitActions.handleCancel(command, request, op);
             return;
         }
 
-        if ("set_floor".equals(op)) {
-            // Probe/debug helper for mining timeout tests; not part of the MCP surface.
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Block block = Vars.content.block(request.getString("floor", ""));
-            if (!(block instanceof Floor floor)) {
-                replyError(command, "not_found", "Unknown floor block");
-                return;
-            }
-            Vars.world.tile(x, y).setFloor(floor);
-            reply(command, Jval.newObject().put("x", x).put("y", y).put("floor", floor.name));
+                if ("set_floor".equals(op)) {
+            debugActions.handleSetFloor(command, request, op);
             return;
         }
 
-        if ("damage_building".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Building building = findBuilding(request);
-            if (building == null) {
-                replyError(command, "building_not_found", "No target building");
-                return;
-            }
-            if (building.team != assistant.team) {
-                replyError(command, "wrong_team", "Target building is not on the assistant's team");
-                return;
-            }
-            float amount = request.getFloat("amount", 10f);
-            building.damage(amount);
-            reply(command, Jval.newObject()
-                    .put("buildingId", building.id)
-                    .put("health", building.health)
-                    .put("maxHealth", building.block.health));
+                if ("damage_building".equals(op)) {
+            debugActions.handleDamageBuilding(command, request, op);
             return;
         }
 
-        if ("attack".equals(op)) {
-            if (controllingBuilding) {
-                controlBuildingAttack(command, request);
-                return;
-            }
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (assistant.type.weapons.isEmpty()) {
-                replyError(command, "cannot_attack", "Assistant body has no weapons");
-                return;
-            }
-            Jval target = request.get("target");
-            Unit targetUnit = null;
-            Building targetBuilding = null;
-            Position position = null;
-            Teamc entity = null;
-            String kind = "";
-            if (target == null) {
-                replyError(command, "bad_request", "Missing target");
-                return;
-            }
-            if (target.get("unitId") != null) {
-                targetUnit = findUnit(target);
-                if (targetUnit == null) {
-                    replyError(command, "unit_not_found", "Target unit not found");
-                    return;
-                }
-                if (targetUnit.team == assistant.team) {
-                    replyError(command, "wrong_team", "Refusing to attack a unit on the assistant's team");
-                    return;
-                }
-                position = targetUnit;
-                entity = targetUnit;
-                kind = "unit";
-            } else if (target.get("buildingId") != null) {
-                targetBuilding = findBuilding(target);
-                if (targetBuilding == null) {
-                    replyError(command, "building_not_found", "Target building not found");
-                    return;
-                }
-                if (targetBuilding.team == assistant.team) {
-                    replyError(command, "wrong_team", "Refusing to attack a building on the assistant's team");
-                    return;
-                }
-                position = targetBuilding;
-                entity = targetBuilding;
-                kind = "building";
-            } else if (target.get("x") != null && target.get("y") != null) {
-                float txTile = target.get("x").asFloat();
-                float tyTile = target.get("y").asFloat();
-                float tx = worldOf(txTile);
-                float ty = worldOf(tyTile);
-                if (Float.isNaN(txTile) || Float.isNaN(tyTile) || Float.isInfinite(txTile) || Float.isInfinite(tyTile)
-                        || !Vars.world.tiles.in(World.toTile(tx), World.toTile(ty))) {
-                    replyError(command, "out_of_bounds", "Target is outside the map");
-                    return;
-                }
-                position = new Vec2(tx, ty);
-                kind = "position";
-            } else {
-                replyError(command, "bad_request", "Target must contain unitId, buildingId, or x/y");
-                return;
-            }
-            controller.target = null;
-            controller.followTarget = null;
-            controller.attackEntity = entity;
-            controller.attackPosition = new Vec2(position.getX(), position.getY());
-            Op result = newOp("attack");
-            result.status = "running";
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.targetUnit = targetUnit;
-            result.targetBuilding = targetBuilding;
-            result.targetPosition = new Vec2(position.getX(), position.getY());
-            result.data = Jval.newObject()
-                    .put("kind", kind)
-                    .put("unitId", targetUnit == null ? -1 : targetUnit.id)
-                    .put("buildingId", targetBuilding == null ? -1 : targetBuilding.id)
-                    .put("x", tileOf(position.getX()))
-                    .put("y", tileOf(position.getY()));
-            reply(command, result.toJson());
+                if ("attack".equals(op)) {
+            unitActions.handleAttack(command, request, op);
             return;
         }
 
-        if ("follow".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            Unit targetUnit = findUnit(request);
-            if (targetUnit == null || targetUnit.dead) {
-                replyError(command, "unit_not_found", "Target unit not found");
-                return;
-            }
-            controller.attackEntity = null;
-            controller.attackPosition = null;
-            controller.followTarget = targetUnit;
-            controller.followDistance = worldOf(request.getFloat("distance", 6f));
-            Op result = newOp("follow");
-            result.status = "running";
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.targetUnit = targetUnit;
-            result.data = Jval.newObject().put("unitId", targetUnit.id);
-            reply(command, result.toJson());
+                if ("follow".equals(op)) {
+            unitActions.handleFollow(command, request, op);
             return;
         }
 
-        if ("mine".equals(op)) {
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            Tile tile = Vars.world.tiles.in(x, y) ? Vars.world.tile(x, y) : null;
-            if (tile == null) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Item drop = tile.drop();
-            if (drop == null || !assistant.canMine(drop)) {
-                replyError(command, "not_mineable", "Tile has no mineable item for this body");
-                return;
-            }
-            if (Math.hypot(tile.worldx() - assistant.x, tile.worldy() - assistant.y) > assistant.type.mineRange) {
-                replyError(command, "out_of_range", "Tile is outside mineRange");
-                return;
-            }
-            controller.target = null;
-            controller.attackEntity = null;
-            controller.attackPosition = null;
-            controller.followTarget = null;
-            assistant.mineTile = tile;
-            assistant.mineTimer = 0f;
-            Op result = newOp("mine");
-            result.status = "running";
-            result.mineStartAmount = assistant.stack == null ? 0 : assistant.stack.amount;
-            result.mineItem = drop;
-            result.mineTile = tile;
-            result.mineTargetAmount = Math.max(1, request.getInt("untilAmount", 1));
-            result.mineUntilFull = request.getBool("untilFull", false);
-            Jval until = request.get("until");
-            if (until != null && until.isObject()) {
-                String untilItem = until.getString("item", "");
-                if (!untilItem.isEmpty() && !untilItem.equals(drop.name)) {
-                    replyError(command, "bad_request", "mine.until.item does not match the tile's drop");
-                    return;
-                }
-                result.mineTargetAmount = Math.max(1, until.getInt("amount", 1));
-            }
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.data = Jval.newObject()
-                    .put("x", x)
-                    .put("y", y)
-                    .put("item", drop.name);
-            if (result.mineUntilFull) result.data.put("until", "full");
-            else result.data.put("until", result.mineTargetAmount);
-            reply(command, result.toJson());
+                if ("mine".equals(op)) {
+            unitActions.handleMine(command, request, op);
             return;
         }
 
-        if ("get_unit".equals(op)) {
-            Unit unit = findUnit(request);
-            if (unit == null || !unitVisible(unit)) {
-                replyError(command, "unit_not_found", "Unit not found or hidden by fog");
-                return;
-            }
-            Jval data = Jval.newObject()
-                    .put("id", unit.id)
-                    .put("type", unit.type.name)
-                    .put("team", unit.team.id)
-                    .put("x", tileOf(unit.x))
-                    .put("y", tileOf(unit.y))
-                    .put("health", unit.health)
-                    .put("maxHealth", unit.maxHealth)
-                    .put("dead", unit.dead)
-                    .put("isAI", unit.isAI())
-                    .put("isPlayer", unit.isPlayer())
-                    .put("playerControllable", unit.type.playerControllable)
-                    .put("flying", unit.type.flying)
-                    .put("controller", unit.controller() == null ? "" : unit.controller().getClass().getSimpleName())
-                    .put("item", unit.item() == null ? "" : unit.item().name)
-                    .put("itemAmount", unit.stack == null ? 0 : unit.stack.amount);
-            data.put("entity", entityJson(unit)).put("unit", unitJson(unit));
-            reply(command, data);
+                if ("get_unit".equals(op)) {
+            readActions.handleGetUnit(command, request, op);
             return;
         }
 
-        if ("emit_event".equals(op)) {
-            // Probe/debug helper for long-poll tests; not part of the MCP surface.
-            String type = request.getString("type", "test");
-            Jval data = request.get("data");
-            addEvent(type, data == null ? Jval.newObject() : data);
-            reply(command, Jval.newObject().put("type", type).put("eventSeq", eventSeq));
+                if ("emit_event".equals(op)) {
+            debugActions.handleEmitEvent(command, request, op);
             return;
         }
 
-        if ("spawn_enemy".equals(op)) {
-            UnitType type = Vars.content.unit(request.getString("type", "dagger"));
-            if (type == null) {
-                replyError(command, "not_found", "Unknown unit type");
-                return;
-            }
-            Team team = assistant != null && assistant.team == Team.crux ? Team.sharded : Team.crux;
-            float x = request.getFloat("x", assistant == null ? 0f : assistant.x + 80f);
-            float y = request.getFloat("y", assistant == null ? 0f : assistant.y);
-            Unit unit = type.create(team);
-            unit.x = x;
-            unit.y = y;
-            unit.health = type.health;
-            unit.maxHealth = type.health;
-            unit.spawnedByCore(false);
-            // Default fixtures are inert; opt into the engine's normal AI for
-            // combat tests (raiders, core damage).
-            if (!request.getBool("ai", false)) unit.controller(new IdleController());
-            unit.add();
-            reply(command, Jval.newObject().put("id", unit.id).put("type", type.name).put("team", team.id));
+                if ("spawn_enemy".equals(op)) {
+            debugActions.handleSpawnEnemy(command, request, op);
             return;
         }
 
-        if ("move_to".equals(op)) {
-            float xTile = request.getFloat("x", Float.NaN);
-            float yTile = request.getFloat("y", Float.NaN);
-            float arriveRadius = worldOf(request.getFloat("arriveRadius", 1f));
-            if (Float.isNaN(xTile) || Float.isNaN(yTile)) {
-                replyError(command, "bad_request", "Missing x/y");
-                return;
-            }
-            float x = worldOf(xTile);
-            float y = worldOf(yTile);
-            if (Float.isInfinite(xTile) || Float.isInfinite(yTile) ||
-                    !Vars.world.tiles.in(World.toTile(x), World.toTile(y))) {
-                replyError(command, "out_of_bounds", "Target is outside the map");
-                return;
-            }
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-            if (!assistant.type.flying) {
-                Tile targetTile = Vars.world.tile(World.toTile(x), World.toTile(y));
-                if (targetTile == null || targetTile.solid()) {
-                    replyError(command, "unreachable", "Target tile is solid for a ground unit");
-                    return;
-                }
-            }
-
-            Op result = newOp("move");
-            result.arriveRadius = arriveRadius;
-            result.startDistance = (float) Math.hypot(x - assistant.x, y - assistant.y);
-            int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
-            if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
-            result.status = "running";
-            controller.target = new Vec2(x, y);
-            reply(command, result.toJson());
+                if ("move_to".equals(op)) {
+            unitActions.handleMoveTo(command, request, op);
             return;
         }
 
-        if ("build".equals(op)) {
-            String blockName = request.getString("block", "");
-            int x = request.getInt("x", Integer.MIN_VALUE);
-            int y = request.getInt("y", Integer.MIN_VALUE);
-            int rotation = request.getInt("rotation", 0);
-            if (assistant == null) {
-                replyError(command, "no_assistant", "Assistant is not spawned");
-                return;
-            }
-
-            Block block = Vars.content.block(blockName);
-            if (block == null) {
-                replyError(command, "not_found", "Unknown block " + blockName);
-                return;
-            }
-            Team team = assistant.team;
-            if (!Vars.world.tiles.in(x, y)) {
-                replyError(command, "out_of_bounds", "Tile is outside the map");
-                return;
-            }
-            Tile targetTile = Vars.world.tile(x, y);
-            if (!Build.validPlace(block, team, x, y, rotation)) {
-                // A retry can arrive after the first request already queued/placed
-                // the same block. Treat that idempotent case as success instead of
-                // reporting invalid_placement and triggering another rebuild.
-                if (targetTile != null && targetTile.build != null && targetTile.team() == team
-                        && targetTile.build.block == block) {
-                    reply(command, Jval.newObject()
-                            .put("block", blockName)
-                            .put("x", x)
-                            .put("y", y)
-                            .put("queued", false)
-                            .put("built", true)
-                            .put("alreadyPresent", true));
-                    return;
-                }
-                // A half-built ConstructBlock is a valid idempotent target for
-                // the same block. Do not turn the active construction site into
-                // an invalid_placement failure.
-                if (targetTile != null && targetTile.build instanceof ConstructBlock.ConstructBuild construction
-                        && construction.team == team && construction.current == block) {
-                    reply(command, Jval.newObject()
-                            .put("block", blockName)
-                            .put("x", x)
-                            .put("y", y)
-                            .put("queued", true)
-                            .put("built", false)
-                            .put("constructing", true)
-                            .put("constructionSite", true)
-                            .put("alreadyPresent", true)
-                            .put("targetBlock", blockName)
-                            .put("progress", construction.progress));
-                    return;
-                }
-                String placeReason = targetTile == null ? "out_of_bounds" : placementReason(targetTile, block, team);
-                replyError(command, "invalid_placement", "Build.validPlace returned false", placeReason,
-                        targetTile == null ? null : placementDetail(targetTile, block, team));
-                return;
-            }
-            if (Math.hypot(x * 8f + 4f - assistant.x, y * 8f + 4f - assistant.y) > assistant.type.buildRange) {
-                replyError(command, "out_of_range", "Target tile is outside buildRange");
-                return;
-            }
-            if (!assistant.canBuild()) {
-                replyError(command, "cannot_build", "Assistant body has buildSpeed <= 0");
-                return;
-            }
-            if (Vars.state.isCampaign() && !block.unlockedNowHost()) {
-                replyError(command, "block_locked", "Block " + blockName + " is not unlocked in this campaign");
-                return;
-            }
-            boolean infiniteResources = Vars.state.rules.infiniteResources
-                    || team.rules().infiniteResources;
-
-            // Queue a real BuildPlan; BuilderComp will call Build.beginPlace and
-            // ConstructBuild.construct on the game thread when in range.
-            Block previousBlock = targetTile.build == null ? null : targetTile.build.block;
-            Object buildConfig = null;
-            if (block instanceof ItemBridge && request.get("length") != null) {
-                int length = Math.max(1, Math.min(64, request.getInt("length", 1)));
-                int dx = rotation == 0 ? length : rotation == 2 ? -length : 0;
-                int dy = rotation == 1 ? length : rotation == 3 ? -length : 0;
-                buildConfig = new Point2(dx, dy);
-            } else if (request.get("config") != null) {
-                buildConfig = configValue(request.get("config"), null);
-            }
-            assistant.updateBuilding(true);
-            if (buildConfig == null) {
-                assistant.addBuild(new BuildPlan(x, y, rotation, block));
-            } else {
-                assistant.addBuild(new BuildPlan(x, y, rotation, block, buildConfig));
-            }
-            Op result = newOp("build");
-            result.status = "running";
-            result.progress = 0f;
-            result.buildX = x;
-            result.buildY = y;
-            result.buildBlock = block;
-            int buildTimeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", request.get("timeoutTicks") == null ? 1200 : 0)));
-            if (buildTimeoutTicks > 0) result.timeoutTick = Vars.state.tick + buildTimeoutTicks;
-            result.data = Jval.newObject()
-                    .put("block", blockName)
-                    .put("x", x)
-                    .put("y", y)
-                    .put("queued", true)
-                    .put("costCharged", !infiniteResources)
-                    .put("infiniteResources", infiniteResources)
-                    .put("buildCostMultiplier", Vars.state.rules.buildCostMultiplier)
-                    .put("replaced", previousBlock != null)
-                    .put("previousBlock", previousBlock == null ? "" : previousBlock.name);
-            reply(command, result.toJson());
+                if ("build".equals(op)) {
+            buildActions.handleBuild(command, request, op);
             return;
         }
 
         replyError(command, "bad_request", "Unknown op " + op);
     }
 
-    private Jval contentMeta(UnlockableContent content) {
+    Jval contentMeta(UnlockableContent content) {
         boolean detailsVisible = content.details != null && (content.unlocked() || !content.hideDetails);
         boolean unlockedNowHost;
         try {
@@ -3997,7 +1802,7 @@ public class ProbeMod extends Mod {
                 .put("credit", content.credit == null ? "" : content.credit);
     }
 
-    private Jval itemParameters(Item item) {
+    Jval itemParameters(Item item) {
         return Jval.newObject()
                 .put("hardness", item.hardness)
                 .put("explosiveness", item.explosiveness)
@@ -4009,7 +1814,7 @@ public class ProbeMod extends Mod {
                 .put("lowPriority", item.lowPriority);
     }
 
-    private Jval liquidParameters(Liquid liquid) {
+    Jval liquidParameters(Liquid liquid) {
         return Jval.newObject()
                 .put("gas", liquid.gas)
                 .put("flammability", liquid.flammability)
@@ -4142,7 +1947,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private Jval blockParameters(Block block) {
+    Jval blockParameters(Block block) {
         Jval result = Jval.newObject()
                 .put("role", blockRole(block))
                 .put("category", block.category == null ? "" : block.category.name())
@@ -4324,7 +2129,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private float safeWeaponDps(Weapon weapon) {
+    float safeWeaponDps(Weapon weapon) {
         try {
             return weapon.dps();
         } catch (Throwable ignored) {
@@ -4332,7 +2137,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private Jval unitParameters(UnitType type) {
+    Jval unitParameters(UnitType type) {
         Jval weapons = Jval.newArray();
         for (Weapon weapon : type.weapons) {
             if (weapon == null) continue;
@@ -4397,11 +2202,11 @@ public class ProbeMod extends Mod {
                 .put("canBoost", type.canBoost);
     }
 
-    private Jval researchJson(UnlockableContent content) {
+    Jval researchJson(UnlockableContent content) {
         return stacksJson(researchCost(content));
     }
 
-    private UnlockableContent findResearchable(String name) {
+    UnlockableContent findResearchable(String name) {
         if (name == null || name.trim().isEmpty()) return null;
         Block block = Vars.content.block(name);
         if (block != null) return block;
@@ -4455,7 +2260,7 @@ public class ProbeMod extends Mod {
         return null;
     }
 
-    private Jval techNodeJson(TechTree.TechNode node, Team team) {
+    Jval techNodeJson(TechTree.TechNode node, Team team) {
         Jval children = Jval.newArray();
         if (node != null && node.children != null) {
             for (TechTree.TechNode child : node.children) {
@@ -4489,7 +2294,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private void collectTechList(TechTree.TechNode node, java.util.List<TechTree.TechNode> nodes, java.util.Set<TechTree.TechNode> seen, int limit) {
+    void collectTechList(TechTree.TechNode node, java.util.List<TechTree.TechNode> nodes, java.util.Set<TechTree.TechNode> seen, int limit) {
         if (node == null || nodes.size() >= limit || !seen.add(node)) return;
         nodes.add(node);
         if (node.children != null) {
@@ -4497,7 +2302,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private ItemStack[] researchCost(UnlockableContent content) {
+    ItemStack[] researchCost(UnlockableContent content) {
         TechTree.TechNode node = content.techNode;
         if (node != null && node.requirements != null && node.requirements.length > 0) {
             return node.requirements;
@@ -4505,7 +2310,7 @@ public class ProbeMod extends Mod {
         return content.researchRequirements();
     }
 
-    private Jval payloadStacksJson(arc.struct.Seq<PayloadStack> stacks) {
+    Jval payloadStacksJson(arc.struct.Seq<PayloadStack> stacks) {
         Jval result = Jval.newArray();
         if (stacks != null) {
             for (PayloadStack stack : stacks) {
@@ -4518,7 +2323,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private Jval liquidStacksJson(LiquidStack[] stacks) {
+    Jval liquidStacksJson(LiquidStack[] stacks) {
         Jval result = Jval.newArray();
         if (stacks != null) {
             for (LiquidStack stack : stacks) {
@@ -4547,7 +2352,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private Jval stacksJson(ItemStack[] stacks) {
+    Jval stacksJson(ItemStack[] stacks) {
         Jval result = Jval.newArray();
         if (stacks != null) {
             for (ItemStack stack : stacks) {
@@ -4562,39 +2367,39 @@ public class ProbeMod extends Mod {
         return Vars.state.rules == null ? null : Vars.state.rules.defaultTeam;
     }
 
-    private boolean fogActive() {
+    boolean fogActive() {
         return Vars.state.rules != null && Vars.state.rules.fog;
     }
 
-    private boolean tileDiscovered(int x, int y) {
+    boolean tileDiscovered(int x, int y) {
         if (!fogActive()) return true;
         Team team = viewerTeam();
         if (team == null || Vars.fogControl == null) return false;
         return Vars.fogControl.isDiscovered(team, x, y);
     }
 
-    private boolean tileVisible(int x, int y) {
+    boolean tileVisible(int x, int y) {
         if (!fogActive()) return true;
         Team team = viewerTeam();
         if (team == null || Vars.fogControl == null) return false;
         return Vars.fogControl.isVisibleTile(team, x, y);
     }
 
-    private boolean unitVisible(Unit unit) {
+    boolean unitVisible(Unit unit) {
         if (!fogActive() || unit == null) return true;
         Team team = viewerTeam();
         if (team == null) return false;
         return unit.team == team || !unit.inFogTo(team);
     }
 
-    private boolean buildingVisible(Building building) {
+    boolean buildingVisible(Building building) {
         if (!fogActive() || building == null) return true;
         Team team = viewerTeam();
         if (team == null) return false;
         return building.team == team || !building.inFogTo(team);
     }
 
-    private void controlBuildingAttack(Command command, Jval request) {
+    void controlBuildingAttack(Command command, Jval request) {
         if (!(controlledBuilding instanceof Turret.TurretBuild turret)) {
             replyError(command, "not_controllable", "Controlled building is not a TurretBuild");
             return;
@@ -4675,7 +2480,7 @@ public class ProbeMod extends Mod {
         replyError(command, "bad_request", "Target must contain unitId, buildingId, or x/y");
     }
 
-    private Unit findUnit(Jval target) {
+    Unit findUnit(Jval target) {
         if (target == null) return null;
         Jval unitId = target.get("unitId");
         if (unitId == null) unitId = target.get("id");
@@ -4687,11 +2492,11 @@ public class ProbeMod extends Mod {
         return null;
     }
 
-    private boolean matches(String name, String query) {
+    boolean matches(String name, String query) {
         return query == null || query.isEmpty() || name.toLowerCase().contains(query);
     }
 
-    private UnitStance findStance(String name) {
+    UnitStance findStance(String name) {
         UnitStance stance = Vars.content.unitStance(name);
         if (stance != null) return stance;
         if ("stop".equals(name)) return UnitStance.stop;
@@ -4705,7 +2510,7 @@ public class ProbeMod extends Mod {
         return null;
     }
 
-    private Building findBuilding(Jval target) {
+    Building findBuilding(Jval target) {
         if (target == null) return null;
         Jval buildingId = target.get("buildingId");
         if (buildingId != null) {
@@ -4743,7 +2548,7 @@ public class ProbeMod extends Mod {
         return null;
     }
 
-    private Object configValue(Jval value, Building building) {
+    Object configValue(Jval value, Building building) {
         if (value == null || value.isNull()) return null;
         if (value.isString()) {
             String name = value.asString();
@@ -4794,7 +2599,7 @@ public class ProbeMod extends Mod {
         throw new ConfigValueException("bad_request", "Unrecognized config value");
     }
 
-    private static class ConfigValueException extends RuntimeException {
+    static class ConfigValueException extends RuntimeException {
         final String code;
 
         ConfigValueException(String code, String message) {
@@ -4803,7 +2608,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private boolean configEquals(Object requested, Object applied) {
+    boolean configEquals(Object requested, Object applied) {
         if (requested == null || applied == null) return requested == applied;
         if (requested instanceof Item || applied instanceof Item) {
             return String.valueOf(requested).equals(String.valueOf(applied));
@@ -4811,7 +2616,7 @@ public class ProbeMod extends Mod {
         return requested.equals(applied);
     }
 
-    private Jval buildQueueJson() {
+    Jval buildQueueJson() {
         Jval result = Jval.newObject()
                 .put("paused", assistant != null && !assistant.updateBuilding())
                 .put("build", Jval.newArray())
@@ -4860,7 +2665,7 @@ public class ProbeMod extends Mod {
         return result;
     }
 
-    private void refreshPlanOp(Op plan) {
+    void refreshPlanOp(Op plan) {
         if (!"build_plan".equals(plan.kind) || plan.planResults == null) return;
         boolean allTerminal = true;
         boolean anyFailed = false;
@@ -5123,11 +2928,11 @@ public class ProbeMod extends Mod {
     }
 
     /** Public API coordinates use tile units; fractional values are allowed. */
-    private static float tileOf(float world) {
+    static float tileOf(float world) {
         return world / Vars.tilesize;
     }
 
-    private static float worldOf(float tile) {
+    static float worldOf(float tile) {
         return tile * Vars.tilesize;
     }
 
@@ -5168,7 +2973,7 @@ public class ProbeMod extends Mod {
         return json;
     }
 
-    private Jval context(int radius, int since, boolean includeEnemies, int maxUnits, int maxBytes) {
+    Jval context(int radius, int since, boolean includeEnemies, int maxUnits, int maxBytes) {
         Team team = assistant != null ? assistant.team : Vars.state.rules.defaultTeam;
         Jval data = Jval.newObject()
                 .put("version", VERSION)
@@ -5432,22 +3237,22 @@ public class ProbeMod extends Mod {
         return id == null ? Jval.valueOf(0) : id;
     }
 
-    private void reply(Command command, Jval data) {
+    void reply(Command command, Jval data) {
         command.send(Jval.newObject()
                 .put("id", commandId(command))
                 .put("ok", true)
                 .put("data", data));
     }
 
-    private void replyError(Command command, String code, String message) {
+    void replyError(Command command, String code, String message) {
         replyError(command, code, message, null);
     }
 
-    private void replyError(Command command, String code, String message, String placeReason) {
+    void replyError(Command command, String code, String message, String placeReason) {
         replyError(command, code, message, placeReason, null);
     }
 
-    private void replyError(Command command, String code, String message, String placeReason, Jval placeDetail) {
+    void replyError(Command command, String code, String message, String placeReason, Jval placeDetail) {
         Jval error = Jval.newObject().put("code", code).put("message", message);
         if (placeReason != null) error.put("placeReason", placeReason);
         if (placeDetail != null) error.put("placeDetail", placeDetail);
@@ -5597,7 +3402,7 @@ public class ProbeMod extends Mod {
         flow.previousQueueLength = len;
     }
 
-    private BuildingFlow registerBuildingFlow(Building building) {
+    BuildingFlow registerBuildingFlow(Building building) {
         synchronized (buildingFlows) {
             BuildingFlow flow = buildingFlows.get(building.id);
             if (flow == null || flow.building != building) {
@@ -5628,7 +3433,7 @@ public class ProbeMod extends Mod {
         return total;
     }
 
-    private Jval buildingFlowJson(BuildingFlow flow, int windowSeconds) {
+    Jval buildingFlowJson(BuildingFlow flow, int windowSeconds) {
         Building building = flow.building;
         int count = Vars.content.items().size;
         int available = Math.min(windowSeconds, flow.observedBuckets);
@@ -5735,7 +3540,7 @@ public class ProbeMod extends Mod {
         return "moving";
     }
 
-    private Jval flowJson(String target, int windowSeconds) {
+    Jval flowJson(String target, int windowSeconds) {
         int available = Math.min(windowSeconds, flowObservedBuckets);
         int denominator = Math.max(1, available);
         Jval result = Jval.newObject()
@@ -5782,7 +3587,7 @@ public class ProbeMod extends Mod {
         return mapRevision == 0 || tick - lastMapCaptureTick >= 600;
     }
 
-    private void captureMapSnapshot(long tick) {
+    void captureMapSnapshot(long tick) {
         int width = Vars.world.width();
         int height = Vars.world.height();
         if (width <= 0 || height <= 0) return;
@@ -6160,8 +3965,8 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private static final class IdleController implements UnitController {
-        private Unit unit;
+    static final class IdleController implements UnitController {
+        Unit unit;
 
         @Override
         public void unit(Unit unit) {
@@ -6183,17 +3988,17 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private static final class ProbeController implements UnitController {
-        private Unit unit;
+    static final class ProbeController implements UnitController {
+        Unit unit;
         volatile Vec2 target;
         volatile Unit followTarget;
         volatile float followDistance = 48f;
         volatile boolean boosting;
         volatile Teamc attackEntity;
         volatile Vec2 attackPosition;
-        private Vec2 pathTarget;
-        private List<Vec2> path = Collections.emptyList();
-        private int pathIndex;
+        Vec2 pathTarget;
+        List<Vec2> path = Collections.emptyList();
+        int pathIndex;
 
         @Override
         public void unit(Unit unit) {
@@ -6258,13 +4063,13 @@ public class ProbeMod extends Mod {
             moveToward(target);
         }
 
-        private void clearPath() {
+        void clearPath() {
             pathTarget = null;
             path = Collections.emptyList();
             pathIndex = 0;
         }
 
-        private void moveToward(Vec2 destination) {
+        void moveToward(Vec2 destination) {
             if (unit == null) return;
             if (pathTarget == null || Math.hypot(pathTarget.x - destination.x, pathTarget.y - destination.y) > 4f) {
                 pathTarget = new Vec2(destination);
@@ -6284,7 +4089,7 @@ public class ProbeMod extends Mod {
             unit.moveAt(new Vec2(waypoint).sub(unit.x, unit.y).limit(unit.speed()));
         }
 
-        private List<Vec2> findPath(Vec2 destination) {
+        List<Vec2> findPath(Vec2 destination) {
             if (unit == null || unit.type.flying || unit.dead) return Collections.emptyList();
             int width = Vars.world.width();
             int height = Vars.world.height();
