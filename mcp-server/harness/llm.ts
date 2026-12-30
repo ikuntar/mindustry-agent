@@ -47,16 +47,16 @@ const transport = new StdioClientTransport({
 
 const client = new Client({ name: "mindustry-agent-llm-harness", version: "0.1.0" });
 
-function parse(result: unknown): { text: string; parsed?: unknown } {
-  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
-  const text = content.find((item) => item.type === "text")?.text ?? "";
+function parse(result: unknown): { text: string; parsed?: unknown; isError: boolean } {
+  const r = result as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const text = (r.content ?? []).find((item) => item.type === "text")?.text ?? "";
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     parsed = undefined;
   }
-  return { text, parsed };
+  return { text, parsed, isError: Boolean(r.isError) };
 }
 
 function toOpenAITools(tools: Tool[]): { type: "function"; function: Record<string, unknown> }[] {
@@ -105,8 +105,13 @@ async function callModel(messages: ChatMessage[], tools: Tool[]): Promise<{
                 id: "mock-withdraw",
                 type: "function",
                 function: {
-                  name: "withdraw",
-                  arguments: JSON.stringify({ target: { buildingId: 1000 }, item: "copper", amount: 5 }),
+                  name: "transfer_items",
+                  arguments: JSON.stringify({
+                    direction: "withdraw",
+                    target: { buildingId: 1000 },
+                    item: "copper",
+                    amount: 5,
+                  }),
                 },
               },
             ],
@@ -123,8 +128,13 @@ async function callModel(messages: ChatMessage[], tools: Tool[]): Promise<{
                 id: "mock-deposit",
                 type: "function",
                 function: {
-                  name: "deposit",
-                  arguments: JSON.stringify({ target: { buildingId: 1000 }, item: "copper", amount: 5 }),
+                  name: "transfer_items",
+                  arguments: JSON.stringify({
+                    direction: "deposit",
+                    target: { buildingId: 1000 },
+                    item: "copper",
+                    amount: 5,
+                  }),
                 },
               },
             ],
@@ -203,7 +213,7 @@ async function main(): Promise<void> {
       role: "system",
       content:
         "You are a Mindustry co-op assistant. Use the provided MCP tools to inspect the game. " +
-        "Never claim an action succeeded without checking its action result. Prefer read-only tools unless the task asks for an action.",
+        "Never claim an action succeeded without checking its status with get_action_status. Prefer read-only tools unless the task asks for an action.",
     },
     { role: "user", content: task },
   ];
@@ -236,15 +246,27 @@ async function main(): Promise<void> {
       const callStarted = Date.now();
       try {
         const result = await client.callTool({ name: call.function.name, arguments: args });
-        const { text } = parse(result);
+        const { text, isError } = parse(result);
         toolCalls++;
-        toolLog.push({ name: call.function.name, arguments: args, ok: true, elapsedMs: Date.now() - callStarted, result: text.slice(0, 500) });
+        toolLog.push({
+          name: call.function.name,
+          arguments: args,
+          ok: !isError,
+          elapsedMs: Date.now() - callStarted,
+          result: text.slice(0, 500),
+        });
         messages.push({ role: "tool", tool_call_id: call.id, content: text });
       } catch (error) {
         toolCalls++;
         const text = String(error);
+        const structured = {
+          code: "tool_error",
+          message: text,
+          category: "internal",
+          retryable: false,
+        };
         toolLog.push({ name: call.function.name, arguments: args, ok: false, elapsedMs: Date.now() - callStarted, result: text });
-        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, error: text }) });
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(structured) });
       }
     }
   }
@@ -259,9 +281,9 @@ async function main(): Promise<void> {
     const expectedX = Number(process.env.LLM_EXPECT_NEAR_X);
     const expectedY = Number(process.env.LLM_EXPECT_NEAR_Y);
     const tolerance = Number(process.env.LLM_EXPECT_TOLERANCE ?? 32);
-    const context = finalContext as { data?: { assistant?: { x?: number; y?: number } } } | undefined;
-    const actualX = context?.data?.assistant?.x;
-    const actualY = context?.data?.assistant?.y;
+    const context = finalContext as { assistant?: { x?: number; y?: number } } | undefined;
+    const actualX = context?.assistant?.x;
+    const actualY = context?.assistant?.y;
     const ok =
       actualX != null &&
       actualY != null &&
@@ -273,7 +295,7 @@ async function main(): Promise<void> {
   if (process.env.LLM_REQUIRE_TOOLS) {
     const required = process.env.LLM_REQUIRE_TOOLS.split(",").map((name) => name.trim()).filter(Boolean);
     const missing = required.filter(
-      (name) => !toolLog.some((entry) => entry.name === name && entry.ok && entry.result.includes('"ok": true')),
+      (name) => !toolLog.some((entry) => entry.name === name && entry.ok),
     );
     if (missing.length) {
       console.error(`LLM did not successfully call required tools: ${missing.join(", ")}`);

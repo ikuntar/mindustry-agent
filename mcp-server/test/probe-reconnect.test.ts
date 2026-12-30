@@ -2,47 +2,11 @@ import assert from "node:assert/strict";
 import net, { type AddressInfo, type Socket } from "node:net";
 import test from "node:test";
 
-import { ProbeGameAdapter } from "../src/adapters/ProbeGameAdapter.js";
+import { ProbeMcpProxy } from "../src/adapters/ProbeMcpProxy.js";
 
 interface FakeProbe {
   port: number;
   close: () => Promise<void>;
-}
-
-function contextPayload(map: string): Record<string, unknown> {
-  return {
-    tick: 1,
-    timeMs: 1,
-    map,
-    worldWidth: 100,
-    worldHeight: 100,
-    wave: 1,
-    enemies: 0,
-    team: 1,
-    teamName: "sharded",
-    paused: false,
-    gameOver: false,
-    assistant: {
-      id: 1,
-      type: "alpha",
-      team: 1,
-      x: 15,
-      y: 15,
-      health: 150,
-      maxHealth: 150,
-      dead: false,
-      isAI: false,
-      isHome: true,
-      possessing: false,
-    },
-    resources: {},
-    cores: [],
-    units: [],
-    unitCount: 1,
-    eventsSince: 0,
-    eventsPending: 0,
-    eventSummary: { total: 0, byType: {} },
-  };
 }
 
 async function startFakeProbe(port: number | 0, map: string): Promise<FakeProbe> {
@@ -61,11 +25,14 @@ async function startFakeProbe(port: number | 0, map: string): Promise<FakeProbe>
         const request = JSON.parse(line);
         let data: Record<string, unknown>;
         if (request.op === "hello") {
-          data = { protocol: 1, version: "0.1.0", requireAuth: false };
+          data = { protocol: 1, version: "0.8.0", requireAuth: false };
         } else if (request.op === "ping") {
-          data = { pong: true, protocol: 1, version: "0.1.0", tick: 1 };
-        } else if (request.op === "get_context") {
-          data = contextPayload(map);
+          data = { pong: true, protocol: 1, version: "0.8.0", tick: 1 };
+        } else if (request.op === "mcp_call" && request.name === "get_context") {
+          data = {
+            content: [{ type: "text", text: JSON.stringify({ map, tick: 1 }) }],
+            isError: false,
+          };
         } else {
           socket.write(
             JSON.stringify({
@@ -95,17 +62,18 @@ async function startFakeProbe(port: number | 0, map: string): Promise<FakeProbe>
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("probe adapter reconnects after the probe server restarts", async () => {
+test("probe proxy reconnects after the probe server restarts", async () => {
   const first = await startFakeProbe(0, "first");
-  const adapter = new ProbeGameAdapter({
+  const proxy = new ProbeMcpProxy({
     host: "127.0.0.1",
     port: first.port,
     heartbeatMs: 0,
     timeoutMs: 1000,
   });
   try {
-    const before = await adapter.getContext({ detail: "summary" });
-    assert.equal(before.map, "first");
+    const before = await proxy.callTool("get_context", { detail: "summary" });
+    assert.equal(before.isError, false);
+    assert.equal(JSON.parse(before.content[0].text).map, "first");
 
     await first.close();
     await delay(100);
@@ -120,11 +88,12 @@ test("probe adapter reconnects after the probe server restarts", async () => {
     }
     assert.ok(second, "could not restart fake probe on the same port");
 
-    const after = await adapter.getContext({ detail: "summary" });
-    assert.equal(after.map, "second");
+    const after = await proxy.callTool("get_context", { detail: "summary" });
+    assert.equal(after.isError, false);
+    assert.equal(JSON.parse(after.content[0].text).map, "second");
     await second.close();
   } finally {
-    await adapter.close();
+    await proxy.close();
     await first.close().catch(() => undefined);
   }
 });

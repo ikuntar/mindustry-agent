@@ -9,11 +9,11 @@ const childEnv = {
   MINDUSTRY_AI_ADAPTER: process.env.MINDUSTRY_AI_ADAPTER ?? "mock",
 };
 
-function parse(result: unknown): any {
-  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
-  const text = content.find((item) => item.type === "text")?.text;
+function parse(result: unknown): { data: any; isError: boolean } {
+  const r = result as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const text = (r.content ?? []).find((item) => item.type === "text")?.text;
   if (!text) throw new Error("tool result has no text content");
-  return JSON.parse(text);
+  return { data: JSON.parse(text), isError: Boolean(r.isError) };
 }
 
 const transport = new StdioClientTransport({
@@ -22,27 +22,31 @@ const transport = new StdioClientTransport({
   env: childEnv,
   stderr: "inherit",
 });
-const client = new Client({ name: "mindustry-host-smoke", version: "0.1.0" });
+const client = new Client({ name: "mindustry-host-smoke", version: "0.2.0" });
 
 try {
   await client.connect(transport);
   const listed = await client.listTools();
-  if (listed.tools.length !== 27) throw new Error(`expected 27 tools, got ${listed.tools.length}`);
+  if (listed.tools.length !== 32) throw new Error(`expected 32 tools, got ${listed.tools.length}`);
   const context = parse(await client.callTool({ name: "get_context", arguments: { detail: "summary" } }));
-  if (!context.ok) throw new Error(`get_context failed: ${JSON.stringify(context)}`);
-  const core = context.data?.cores?.[0];
-  const target = core ? { x: core.x + 24, y: core.y } : { x: 24, y: 20 };
+  if (context.isError) throw new Error(`get_context failed: ${JSON.stringify(context.data)}`);
+  const assistant = context.data?.assistant;
+  const target = assistant ? { x: Number(assistant.x) + 3, y: Number(assistant.y), waitMs: 3000 } : { x: 24, y: 20, waitMs: 3000 };
   const moved = parse(await client.callTool({ name: "move_to", arguments: target }));
-  if (!moved.ok) throw new Error(`move_to failed: ${JSON.stringify(moved)}`);
-  const result = parse(
-    await client.callTool({ name: "get_action_result", arguments: { opId: moved.data.opId, waitMs: 300 } }),
-  );
-  if (result.data?.status !== "done") throw new Error(`move did not finish: ${JSON.stringify(result)}`);
+  if (moved.isError) throw new Error(`move_to failed: ${JSON.stringify(moved.data)}`);
+  let finalStatus = moved.data?.status;
+  if (finalStatus === "running" || finalStatus === "queued") {
+    const polled = parse(
+      await client.callTool({ name: "get_action_status", arguments: { opId: moved.data.opId, waitMs: 3000 } }),
+    );
+    finalStatus = polled.data?.status;
+  }
+  if (finalStatus !== "done") throw new Error(`move did not finish: ${JSON.stringify({ moved, finalStatus })}`);
   console.log(JSON.stringify({
     ok: true,
     tools: listed.tools.length,
     adapter: childEnv.MINDUSTRY_AI_ADAPTER,
-    moveStatus: result.data.status,
+    moveStatus: finalStatus,
   }));
 } finally {
   await client.close();

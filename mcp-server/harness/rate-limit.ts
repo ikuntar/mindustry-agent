@@ -17,28 +17,24 @@ const transport = new StdioClientTransport({
   stderr: "inherit",
 });
 
-const client = new Client({ name: "mindustry-rate-harness", version: "0.1.0" });
+const client = new Client({ name: "mindustry-rate-harness", version: "0.2.0" });
 
-function parse(result: unknown): any {
-  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
-  const text = content.find((item) => item.type === "text")?.text ?? "{}";
+function parse(result: unknown): { data: any; isError: boolean } {
+  const r = result as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const text = (r.content ?? []).find((item) => item.type === "text")?.text ?? "{}";
   try {
-    return JSON.parse(text);
+    return { data: JSON.parse(text), isError: Boolean(r.isError) };
   } catch {
-    return { raw: text };
+    return { data: { raw: text }, isError: Boolean(r.isError) };
   }
 }
 
 async function main(): Promise<void> {
   await client.connect(transport);
   const first = parse(await client.callTool({ name: "move_to", arguments: { x: 20, y: 20 } }));
-  const secondRaw = await client.callTool({ name: "move_to", arguments: { x: 24, y: 20 } });
-  const second = parse(secondRaw);
-  const ok =
-    first.ok === true &&
-    (secondRaw as { isError?: boolean }).isError === true &&
-    second.error?.code === "rate_limited";
-  console.log(JSON.stringify({ ok, firstOk: first.ok, secondError: second.error }));
+  const second = parse(await client.callTool({ name: "move_to", arguments: { x: 24, y: 20 } }));
+  const ok = !first.isError && second.isError && second.data?.code === "rate_limited";
+  console.log(JSON.stringify({ ok, firstOk: !first.isError, secondError: second.data }));
   if (!ok) process.exitCode = 1;
 }
 

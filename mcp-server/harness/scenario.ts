@@ -24,14 +24,53 @@ const client = new Client({ name: "mindustry-agent-fixed-scenario", version: "0.
 const checks: { name: string; ok: boolean; detail?: string }[] = [];
 
 function parse(result: unknown): any {
-  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
+  const r = result as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const content = r.content ?? [];
   const text = content.find((item) => item.type === "text")?.text;
   if (!text) throw new Error("tool result has no text content");
   try {
-    return JSON.parse(text);
+    return { data: JSON.parse(text), isError: Boolean(r.isError) };
   } catch {
-    return { ok: false, error: { code: "tool_error", message: text } };
+    return {
+      data: { code: "tool_error", message: text, category: "internal", retryable: false },
+      isError: true,
+    };
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
+
+function resultFailed(result: { data: unknown; isError: boolean }): boolean {
+  if (result.isError) return true;
+  const data = asRecord(result.data);
+  if (!data) return false;
+  if (data.status === "failed") return true;
+  const rows = asRecord(data.data)?.results;
+  return (
+    Array.isArray(rows) &&
+    rows.some((row) => {
+      const entry = asRecord(row);
+      return entry?.ok === false || Boolean(entry?.error);
+    })
+  );
+}
+
+function resultErrorCode(result: { data: unknown; isError: boolean }): string {
+  const data = asRecord(result.data);
+  if (result.isError) {
+    return typeof data?.code === "string" ? data.code : "error";
+  }
+  const rows = asRecord(data?.data)?.results;
+  if (Array.isArray(rows)) {
+    const failedRow = rows
+      .map(asRecord)
+      .find((entry) => entry && (entry.ok === false || Boolean(entry.error)));
+    const error = asRecord(failedRow?.error);
+    if (typeof error?.code === "string") return error.code;
+  }
+  return typeof data?.code === "string" ? data.code : "failed";
 }
 
 function check(name: string, condition: unknown, detail?: string): void {
@@ -42,7 +81,7 @@ function check(name: string, condition: unknown, detail?: string): void {
 
 async function tool(name: string, args: Record<string, unknown> = {}): Promise<any> {
   const result = parse(await client.callTool({ name, arguments: args }));
-  if (!result.ok) throw new Error(`${name}: ${JSON.stringify(result.error)}`);
+  if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.data)}`);
   return result.data;
 }
 
@@ -53,9 +92,9 @@ async function expectToolError(
   label = `${name} rejects ${contains}`,
 ): Promise<any> {
   const result = parse(await client.callTool({ name, arguments: args }));
-  const text = JSON.stringify(result);
-  check(label, !result.ok && text.includes(contains), text.slice(0, 300));
-  return result;
+  const text = JSON.stringify(result.data);
+  check(label, result.isError && text.includes(contains), text.slice(0, 300));
+  return result.data;
 }
 
 async function rawProbe(name: string, args: Record<string, unknown> = {}): Promise<any> {
@@ -96,7 +135,7 @@ async function waitAction(opId: string, waitMs = 5000): Promise<any> {
   const deadline = Date.now() + waitMs;
   let result: any;
   while (Date.now() < deadline) {
-    result = await tool("get_action_result", { opId, waitMs: 100 });
+    result = await tool("get_action_status", { opId, waitMs: 100 });
     if (result.status === "done" || result.status === "failed" || result.status === "cancelled") break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -174,21 +213,21 @@ async function main(): Promise<void> {
 
   const coreId = context.cores?.[0]?.id;
   if (coreId != null) {
-  const invalidWithdraw = await expectToolError(
-      "withdraw",
-      { target: { buildingId: coreId }, item: "unobtainium-test", amount: 1 },
+    const invalidWithdraw = await expectToolError(
+      "transfer_items",
+      { direction: "withdraw", target: { buildingId: coreId }, item: "unobtainium-test", amount: 1 },
       "Unknown item",
     );
-  check(
-    "errors are classified as non-retryable input",
-    invalidWithdraw.error?.category === "input" && invalidWithdraw.error?.retryable === false,
-    JSON.stringify(invalidWithdraw.error),
-  );
+    check(
+      "errors are classified as non-retryable input",
+      invalidWithdraw.category === "input" && invalidWithdraw.retryable === false,
+      JSON.stringify(invalidWithdraw),
+    );
   }
-  await expectToolError("possess", { unitId: context.assistant.id }, "own body");
+  await expectToolError("control", { action: "possess", unitId: context.assistant.id }, "own body");
   await expectToolError(
-    "deposit",
-    { target: { buildingId: 999999 }, item: "copper", amount: 1 },
+    "transfer_items",
+    { direction: "deposit", target: { buildingId: 999999 }, item: "copper", amount: 1 },
     "No target building",
   );
   await expectToolError("mine", { x: -1, y: -1 }, "outside the map");
@@ -214,14 +253,22 @@ async function main(): Promise<void> {
     x: context.cores[0].x + 200,
     y: context.cores[0].y,
   });
-  await expectToolError("possess", { unitId: enemyForPossession.id }, "not on the assistant's team");
+  await expectToolError(
+    "control",
+    { action: "possess", unitId: enemyForPossession.id },
+    "not on the assistant's team",
+  );
   const nonControllable = await rawProbe("spawn_ally", {
     type: "dagger",
     x: context.cores[0].x + 260,
     y: context.cores[0].y,
   });
   await rawProbe("set_type_player_controllable", { name: "dagger", allowed: false });
-  await expectToolError("possess", { unitId: nonControllable.id }, "not player-controllable");
+  await expectToolError(
+    "control",
+    { action: "possess", unitId: nonControllable.id },
+    "not player-controllable",
+  );
   await rawProbe("set_type_player_controllable", { name: "dagger", allowed: true });
   await rawProbe("set_writes_enabled", { enabled: false });
   try {
@@ -234,7 +281,7 @@ async function main(): Promise<void> {
   }
 
   const local = await tool("get_context", { detail: "full", radius: 4 });
-  const localUnits = local.nearby?.units ?? [];
+  const localUnits = local.units ?? local.nearby?.units ?? [];
   check(
     "context radius is bounded",
     localUnits.every(
@@ -245,17 +292,18 @@ async function main(): Promise<void> {
   );
   if (seed?.ally?.id) {
     const wide = await tool("get_context", { detail: "full", radius: 15 });
+    const wideUnits = wide.units ?? wide.nearby?.units ?? [];
     check(
       "context radius includes nearby ally",
-      wide.nearby?.units?.some((unit: { id: number }) => unit.id === seed.ally.id),
-      JSON.stringify(wide.nearby?.units?.map((unit: { id: number }) => unit.id)),
+      wideUnits.some((unit: { id: number }) => unit.id === seed.ally.id),
+      JSON.stringify(wideUnits.map((unit: { id: number }) => unit.id)),
     );
     const limited = await tool("get_context", { detail: "full", radius: 15, maxUnits: 1 });
+    const limitedUnits = limited.units ?? limited.nearby?.units ?? [];
     check(
       "context maxUnits bounds unit list",
-      (limited.nearby?.units?.length ?? 0) <= 1 &&
-        (limited.nearby?.units?.length ?? 0) < (wide.nearby?.units?.length ?? 0),
-      JSON.stringify({ limited: limited.nearby?.units?.length, wide: wide.nearby?.units?.length }),
+      limitedUnits.length <= 1 && limitedUnits.length < wideUnits.length,
+      JSON.stringify({ limited: limitedUnits.length, wide: wideUnits.length }),
     );
     const capped = await tool("get_context", { detail: "full", maxBytes: 900 });
     check(
@@ -301,7 +349,7 @@ async function main(): Promise<void> {
     timeoutTicks: 1,
   });
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const timeoutMoveResult = await tool("get_action_result", { opId: timeoutMove.opId });
+  const timeoutMoveResult = await tool("get_action_status", { opId: timeoutMove.opId });
   check(
     "move timeout fails action",
     timeoutMoveResult.status === "failed" && timeoutMoveResult.data?.code === "timeout",
@@ -312,7 +360,7 @@ async function main(): Promise<void> {
     timeoutTicks: 1,
   });
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const timeoutAttackResult = await tool("get_action_result", { opId: timeoutAttack.opId });
+  const timeoutAttackResult = await tool("get_action_status", { opId: timeoutAttack.opId });
   check(
     "attack timeout fails action",
     timeoutAttackResult.status === "failed" && timeoutAttackResult.data?.code === "timeout",
@@ -327,14 +375,14 @@ async function main(): Promise<void> {
   const removedFollow = await tool("follow", { unitId: removedFollowTarget.id });
   await rawProbe("remove_unit", { unitId: removedFollowTarget.id });
   await new Promise((resolve) => setTimeout(resolve, 300));
-  const removedFollowResult = await tool("get_action_result", { opId: removedFollow.opId });
+  const removedFollowResult = await tool("get_action_status", { opId: removedFollow.opId });
   check(
     "follow target removed marks done",
     removedFollowResult.status === "done" && removedFollowResult.data?.reason === "target_gone",
     JSON.stringify(removedFollowResult),
   );
 
-  const oreScan = await tool("get_area", {
+  const oreScan = await tool("get_tiles", {
     x: context.assistant.x,
     y: context.assistant.y,
     radius: 5,
@@ -351,7 +399,7 @@ async function main(): Promise<void> {
     if (oreTile.drop === "copper") {
       const timeoutMine = await tool("mine", { x: oreX, y: oreY, timeoutTicks: 1 });
       await new Promise((resolve) => setTimeout(resolve, 300));
-      const timeoutMineResult = await tool("get_action_result", { opId: timeoutMine.opId });
+      const timeoutMineResult = await tool("get_action_status", { opId: timeoutMine.opId });
       check(
         "mine timeout fails action",
         timeoutMineResult.status === "failed" && timeoutMineResult.data?.code === "timeout",
@@ -361,7 +409,7 @@ async function main(): Promise<void> {
       let normalMineResult = normalMine;
       for (let i = 0; i < 40 && normalMineResult.status === "running"; i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
-        normalMineResult = await tool("get_action_result", { opId: normalMine.opId });
+        normalMineResult = await tool("get_action_status", { opId: normalMine.opId });
       }
       check(
         "mine completes and yields item",
@@ -374,10 +422,10 @@ async function main(): Promise<void> {
   const core = context.cores[0];
   const baseX = Math.floor(core.x);
   const baseY = Math.floor(core.y);
-  const tileWindow = await tool("get_area", { x: core.x, y: core.y, radius: 2 });
+  const tileWindow = await tool("get_tiles", { x: core.x, y: core.y, radius: 2 });
   check("bounded area is available", tileWindow.tiles?.length === 25, String(tileWindow.tiles?.length));
   check("bounded area reports no truncation", tileWindow.truncated === false);
-  const truncatedWindow = await tool("get_area", { x: core.x, y: core.y, radius: 24, maxTiles: 10 });
+  const truncatedWindow = await tool("get_tiles", { x: core.x, y: core.y, radius: 24, maxTiles: 10 });
   check(
     "bounded area truncates at maxTiles",
     truncatedWindow.tiles?.length === 10 && truncatedWindow.truncated === true,
@@ -394,18 +442,18 @@ async function main(): Promise<void> {
         arguments: { placements: [{ block: "duo", x: baseX + dx, y: baseY + dy }] },
       }),
     );
-    if (attempted.ok) {
+    if (!resultFailed(attempted)) {
       turretPlacement = { ...attempted.data, tile: { x: baseX + dx, y: baseY + dy } };
       break;
     }
-    turretErrors.push(`${dx},${dy}: ${attempted.error?.code ?? "error"}`);
+    turretErrors.push(`${dx},${dy}: ${resultErrorCode(attempted)}`);
   }
   check("turret built", turretPlacement, turretErrors.join("; "));
   await waitAction(turretPlacement.opId);
   let turret: any;
   let turretArea: any;
   for (let attempt = 0; attempt < 20 && !turret; attempt++) {
-    turretArea = await tool("query_area", { x: core.x, y: core.y, radius: 12 });
+    turretArea = await tool("scan_entities", { x: core.x, y: core.y, radius: 12 });
     turret = turretArea.buildings?.find(
       (building: { block: string; tileX: number; tileY: number }) =>
         building.block === "duo" &&
@@ -426,12 +474,12 @@ async function main(): Promise<void> {
         arguments: { placements: [{ block: "sorter", ...tile }] },
       }),
     );
-    if (!attemptedSorter.ok) {
-      sorterErrors.push(`${tile.x},${tile.y}: ${attemptedSorter.error?.code ?? "error"}`);
+    if (resultFailed(attemptedSorter)) {
+      sorterErrors.push(`${tile.x},${tile.y}: ${resultErrorCode(attemptedSorter)}`);
       continue;
     }
     for (let poll = 0; poll < 20 && !sorter; poll++) {
-      const area = await tool("query_area", { x: core.x, y: core.y, radius: 6 });
+      const area = await tool("scan_entities", { x: core.x, y: core.y, radius: 6 });
       sorter = area.buildings?.find(
         (building: { block: string; tileX: number; tileY: number }) =>
           building.block === "sorter" && building.tileX === tile.x && building.tileY === tile.y,
@@ -448,7 +496,7 @@ async function main(): Promise<void> {
       y: sorter.tileY,
       value: { item: "copper" },
     });
-    check("sorter configure accepted", configured.data?.block === "sorter", JSON.stringify(configured));
+    check("sorter configure accepted", configured.block === "sorter", JSON.stringify(configured));
     const sorterTile = await rawProbe("get_tile", { x: sorter.tileX, y: sorter.tileY });
     check(
       "get_tile reads sorter config",
@@ -467,12 +515,12 @@ async function main(): Promise<void> {
         arguments: { placements: [{ block: "switch", ...tile }] },
       }),
     );
-    if (!attemptedSwitch.ok) {
-      switchErrors.push(`${tile.x},${tile.y}: ${attemptedSwitch.error?.code ?? "error"}`);
+    if (resultFailed(attemptedSwitch)) {
+      switchErrors.push(`${tile.x},${tile.y}: ${resultErrorCode(attemptedSwitch)}`);
       continue;
     }
     for (let poll = 0; poll < 20 && !switchBuilding; poll++) {
-      const area = await tool("query_area", { x: core.x, y: core.y, radius: 6 });
+      const area = await tool("scan_entities", { x: core.x, y: core.y, radius: 6 });
       switchBuilding = area.buildings?.find(
         (building: { block: string; tileX: number; tileY: number }) =>
           building.block === "switch" && building.tileX === tile.x && building.tileY === tile.y,
@@ -488,14 +536,14 @@ async function main(): Promise<void> {
     const switchTile = await rawProbe("get_tile", { x: switchBuilding.tileX, y: switchBuilding.tileY });
     check(
       "get_tile reads switch config",
-      switchTile.config === "true",
+      switchTile.config === true || switchTile.config === "true",
       JSON.stringify({ config: switchTile.config }),
     );
     await tool("configure", { x: switchBuilding.tileX, y: switchBuilding.tileY, value: false });
     const switchOffTile = await rawProbe("get_tile", { x: switchBuilding.tileX, y: switchBuilding.tileY });
     check(
       "switch config false round-trips",
-      switchOffTile.config === "false",
+      switchOffTile.config === false || switchOffTile.config === "false",
       JSON.stringify({ config: switchOffTile.config }),
     );
     const timeoutDeconstruct = await tool("deconstruct", {
@@ -503,7 +551,7 @@ async function main(): Promise<void> {
       timeoutTicks: 1,
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const timeoutDeconstructResult = await tool("get_action_result", { opId: timeoutDeconstruct.opId });
+    const timeoutDeconstructResult = await tool("get_action_status", { opId: timeoutDeconstruct.opId });
     check(
       "deconstruct timeout fails action",
       timeoutDeconstructResult.status === "failed" && timeoutDeconstructResult.data?.code === "timeout",
@@ -523,7 +571,7 @@ async function main(): Promise<void> {
       );
       check(
         "builder body has no repair ability",
-        !repairResult.ok && repairResult.error?.code === "cannot_repair",
+        repairResult.isError && repairResult.data?.code === "cannot_repair",
         JSON.stringify(repairResult),
       );
     }
@@ -546,12 +594,12 @@ async function main(): Promise<void> {
         arguments: { placements: [{ block: "conveyor", ...tile, rotation }] },
       }),
     );
-    if (!attempted.ok) {
-      feederErrors.push(`${tile.x},${tile.y}: ${attempted.error?.code ?? "error"}`);
+    if (resultFailed(attempted)) {
+      feederErrors.push(`${tile.x},${tile.y}: ${resultErrorCode(attempted)}`);
       continue;
     }
     for (let poll = 0; poll < 20 && !feeder; poll++) {
-      const area = await tool("query_area", { x: core.x, y: core.y, radius: 12 });
+      const area = await tool("scan_entities", { x: core.x, y: core.y, radius: 12 });
       feeder = area.buildings?.find(
         (building: { block: string; tileX: number; tileY: number }) =>
           building.block === "conveyor" && building.tileX === tile.x && building.tileY === tile.y,
@@ -566,27 +614,30 @@ async function main(): Promise<void> {
   }
   check("feeder conveyor built", feeder?.buildingId ?? feeder?.id, feederErrors.join("; "));
 
-  const withdrawnForTurret = await tool("withdraw", {
+  const withdrawnForTurret = await tool("transfer_items", {
+    direction: "withdraw",
     target: { buildingId: core.id },
     item: "copper",
     amount: 5,
   });
-  check("withdraw for turret", withdrawnForTurret.data?.amount === 5, JSON.stringify(withdrawnForTurret));
-  const depositedToTurret = await tool("deposit", {
+  check("withdraw for turret", withdrawnForTurret.amount === 5, JSON.stringify(withdrawnForTurret));
+  const depositedToTurret = await tool("transfer_items", {
+    direction: "deposit",
     target: { buildingId: feeder.buildingId ?? feeder.id },
     item: "copper",
     amount: 5,
   });
-  let feederMoved = Number(depositedToTurret.data?.amount ?? 0);
+  let feederMoved = Number(depositedToTurret.amount ?? 0);
   for (let attempt = 0; attempt < 40 && feederMoved < 5; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     try {
-      const next = await tool("deposit", {
+      const next = await tool("transfer_items", {
+        direction: "deposit",
         target: { buildingId: feeder.buildingId ?? feeder.id },
         item: "copper",
         amount: 5 - feederMoved,
       });
-      feederMoved += Number(next.data?.amount ?? 0);
+      feederMoved += Number(next.amount ?? 0);
     } catch {
       // Feeder is still moving its current stack.
     }
@@ -599,13 +650,13 @@ async function main(): Promise<void> {
     Number(turretDirectItems.ammoTotal ?? 0) > 0,
     JSON.stringify(turretDirectItems),
   );
-  const turretAmmoArea = await tool("query_area", { x: turret.x, y: turret.y, radius: 2 });
+  const turretAmmoArea = await tool("scan_entities", { x: turret.x, y: turret.y, radius: 2 });
   const queriedTurret = turretAmmoArea.buildings?.find(
     (building: { buildingId?: number; id?: number }) =>
       (building.buildingId ?? building.id) === (turret.buildingId ?? turret.id),
   );
   check(
-    "query_area exposes turret ammo",
+    "scan_entities exposes turret ammo",
     Number(queriedTurret?.ammoTotal ?? 0) > 0,
     JSON.stringify(queriedTurret),
   );
@@ -618,17 +669,27 @@ async function main(): Promise<void> {
         arguments: { placements: [{ block: "conveyor", ...upstream, rotation: feeder.rotation }] },
       }),
     );
-    if (upstreamBuild.ok) {
+    if (!resultFailed(upstreamBuild)) {
       await waitAction(upstreamBuild.data.opId);
-      const upstreamArea = await tool("query_area", { x: turret.x, y: turret.y, radius: 2 });
+      const upstreamArea = await tool("scan_entities", { x: turret.x, y: turret.y, radius: 2 });
       const upstreamConveyor = upstreamArea.buildings?.find(
         (building: { block: string; tileX: number; tileY: number }) =>
           building.block === "conveyor" && building.tileX === upstream.x && building.tileY === upstream.y,
       );
       if (upstreamConveyor) {
         const beforeChain = Number((await rawProbe("get_tile", { x: turret.tileX, y: turret.tileY })).ammoTotal ?? 0);
-        await tool("withdraw", { target: { buildingId: core.id }, item: "copper", amount: 1 });
-        await tool("deposit", { target: { buildingId: upstreamConveyor.buildingId ?? upstreamConveyor.id }, item: "copper", amount: 1 });
+        await tool("transfer_items", {
+          direction: "withdraw",
+          target: { buildingId: core.id },
+          item: "copper",
+          amount: 1,
+        });
+        await tool("transfer_items", {
+          direction: "deposit",
+          target: { buildingId: upstreamConveyor.buildingId ?? upstreamConveyor.id },
+          item: "copper",
+          amount: 1,
+        });
         await new Promise((resolve) => setTimeout(resolve, 1200));
         const afterChain = Number((await rawProbe("get_tile", { x: turret.tileX, y: turret.tileY })).ammoTotal ?? 0);
         check(
@@ -711,13 +772,13 @@ async function main(): Promise<void> {
         arguments: { placements: tiles.map((tile) => ({ block: "conveyor", ...tile })) },
       }),
     );
-    if (attempted.ok) {
+    if (!resultFailed(attempted)) {
       placement = attempted.data;
       placementTiles = tiles;
       multiBuilt = true;
       break;
     }
-    placementErrors.push(`multi ${dx},${dy}: ${attempted.error?.code ?? "error"}`);
+    placementErrors.push(`multi ${dx},${dy}: ${resultErrorCode(attempted)}`);
   }
 
   if (!placement) {
@@ -729,18 +790,18 @@ async function main(): Promise<void> {
           arguments: { placements: [{ block: "conveyor", ...tile }] },
         }),
       );
-      if (attempted.ok) {
+      if (!resultFailed(attempted)) {
         placement = attempted.data;
         placementTiles = [tile];
         break;
       }
-      placementErrors.push(`${dx},${dy}: ${attempted.error?.code ?? "error"}`);
+      placementErrors.push(`${dx},${dy}: ${resultErrorCode(attempted)}`);
     }
   }
   check("build queued", placement, placementErrors.join("; "));
   check("multi-block build plan", multiBuilt, `multiBuilt=${multiBuilt}`);
   await waitAction(placement.opId);
-  const area = await tool("query_area", { x: core.x, y: core.y, radius: 12 });
+  const area = await tool("scan_entities", { x: core.x, y: core.y, radius: 12 });
   check(
     "all planned conveyors visible",
     placementTiles.every((tile) =>
@@ -787,7 +848,7 @@ async function main(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const timeoutFollow = await tool("follow", { unitId: ally.id, timeoutTicks: 1 });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const timeoutFollowResult = await tool("get_action_result", { opId: timeoutFollow.opId });
+    const timeoutFollowResult = await tool("get_action_status", { opId: timeoutFollow.opId });
     check(
       "follow timeout fails action",
       timeoutFollowResult.status === "failed" && timeoutFollowResult.data?.code === "timeout",
@@ -798,7 +859,8 @@ async function main(): Promise<void> {
     let lastDistance = Infinity;
     for (let i = 0; i < 30 && !followed; i++) {
       const snapshot = await tool("get_context", { detail: "full", radius: 300 });
-      const allyNow = snapshot.nearby?.units?.find((unit: { id: number }) => unit.id === ally.id);
+      const snapshotUnits = snapshot.units ?? snapshot.nearby?.units ?? [];
+      const allyNow = snapshotUnits.find((unit: { id: number }) => unit.id === ally.id);
       if (allyNow) {
         lastDistance = Math.hypot(snapshot.assistant.x - allyNow.x, snapshot.assistant.y - allyNow.y);
         followed = lastDistance <= 80;
@@ -806,12 +868,12 @@ async function main(): Promise<void> {
       if (!followed) await new Promise((resolve) => setTimeout(resolve, 100));
     }
     check("follow keeps within range", followed, String(lastDistance));
-    await tool("cancel");
+    await tool("stop_action");
   }
 
   if (seed?.ally?.id) {
-    const possessed = await tool("possess", { unitId: seed.ally.id });
-    check("possess completed", possessed.status === "done" && possessed.data?.unitId, JSON.stringify(possessed));
+    const possessed = await tool("control", { action: "possess", unitId: seed.ally.id });
+    check("possess completed", Boolean(possessed.unitId), JSON.stringify(possessed));
     const possessedUnit = await rawProbe("get_unit", { unitId: seed.ally.id });
     if (possessedUnit?.flying === false && context.cores?.[0]) {
       await expectToolError(
@@ -821,16 +883,20 @@ async function main(): Promise<void> {
         "possessed ground move_to rejects solid",
       );
     }
-    const release = await tool("release");
-    check("release completed", release.status === "done", JSON.stringify(release));
-    const releasedInfo = await rawProbe("get_unit", { unitId: release.data?.releasedUnitId });
+    const release = await tool("control", { action: "release" });
+    check("release completed", Boolean(release.releasedUnitId), JSON.stringify(release));
+    const releasedInfo = await rawProbe("get_unit", { unitId: release.releasedUnitId });
     check(
       "release restores non-probe controller",
       releasedInfo?.controller && releasedInfo.controller !== "ProbeController",
       JSON.stringify(releasedInfo),
     );
     await rawProbe("set_possession_allowed", { allowed: false });
-    await expectToolError("possess", { unitId: seed.ally.id }, "possession_disabled");
+    await expectToolError(
+      "control",
+      { action: "possess", unitId: seed.ally.id },
+      "possession_disabled",
+    );
     await rawProbe("set_possession_allowed", { allowed: true });
   }
 
@@ -839,9 +905,8 @@ async function main(): Promise<void> {
   const killed = await rawProbe("kill_assistant");
   check("assistant killed for respawn", killed?.dead === true, JSON.stringify(killed));
   await new Promise((resolve) => setTimeout(resolve, 150));
-  const respawned = await tool("respawn", { coreId: secondCore.coreId });
-  const respawnData = respawned.data ?? respawned;
-  check("respawn at requested core", respawnData.coreId === secondCore.coreId, JSON.stringify(respawned));
+  const respawned = await tool("control", { action: "respawn", coreId: secondCore.coreId });
+  check("respawn at requested core", respawned.coreId === secondCore.coreId, JSON.stringify(respawned));
   const afterRespawn = await tool("get_context", { detail: "summary" });
   const secondCoreWorld = { x: secondCore.x * 8 + 4, y: secondCore.y * 8 + 4 };
   check(
@@ -859,10 +924,12 @@ async function main(): Promise<void> {
 
   const killedAgain = await rawProbe("kill_assistant");
   check("assistant killed with no core", killedAgain?.dead === true, JSON.stringify(killedAgain));
-  const noCoreRespawn = parse(await client.callTool({ name: "respawn", arguments: {} }));
+  const noCoreRespawn = parse(
+    await client.callTool({ name: "control", arguments: { action: "respawn" } }),
+  );
   check(
     "respawn without core fails explicitly",
-    noCoreRespawn.ok === false && noCoreRespawn.error?.code === "no_core",
+    noCoreRespawn.isError === true && noCoreRespawn.data?.code === "no_core",
     JSON.stringify(noCoreRespawn),
   );
 
@@ -947,7 +1014,7 @@ async function main(): Promise<void> {
     if (!approached) await new Promise((resolve) => setTimeout(resolve, 100));
   }
   check("attack approach crosses wall region", approached);
-  await tool("cancel");
+  await tool("stop_action");
 
   const autoStart = await tool("get_context", { detail: "summary" });
   const autoEnemy = await rawProbe("spawn_enemy", {
@@ -1003,14 +1070,14 @@ async function main(): Promise<void> {
   );
 
   const cancelMove = await tool("move_to", { x: core.x + 80, y: core.y, arriveRadius: 8 });
-  const cancelResult = await tool("cancel", { opId: cancelMove.opId });
-  const cancelledOp = await tool("get_action_result", { opId: cancelMove.opId });
+  const cancelResult = await tool("stop_action", { opId: cancelMove.opId });
+  const cancelledOp = await tool("get_action_status", { opId: cancelMove.opId });
   check(
     "targeted cancel marks op cancelled",
-    cancelResult.data?.cancelled >= 1 && cancelledOp.status === "cancelled",
+    cancelResult.cancelled >= 1 && cancelledOp.status === "cancelled",
     JSON.stringify({ cancelResult, cancelledOp }),
   );
-  const actionLog = await tool("get_action_log", { limit: 128 });
+  const actionLog = await tool("get_action_status", { limit: 128 });
   check(
     "action log contains cancelled action",
     actionLog?.actions?.some((action: { opId: string; status: string }) => action.opId === cancelMove.opId && action.status === "cancelled"),
@@ -1034,7 +1101,7 @@ async function main(): Promise<void> {
     idemAgain.opId === idemMove.opId,
     JSON.stringify({ first: idemMove.opId, second: idemAgain.opId }),
   );
-  await tool("cancel", { opId: idemMove.opId });
+  await tool("stop_action", { opId: idemMove.opId });
 
   const waveHistory: { waveBefore: number; waveAfter: number; enemies: number }[] = [];
   for (let cycle = 0; cycle < 4; cycle++) {
@@ -1063,10 +1130,10 @@ async function main(): Promise<void> {
       waveHistory.every((wave, index) => index === 0 || wave.waveAfter > waveHistory[index - 1].waveAfter),
     JSON.stringify(waveHistory),
   );
-  const enemyArea = await tool("query_area", {
+  const enemyArea = await tool("scan_entities", {
     x: core.x,
     y: core.y,
-    radius: 1000,
+    radius: 32,
     includeBuildings: false,
     includeEnemies: true,
   });

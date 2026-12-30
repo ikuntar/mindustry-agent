@@ -2,30 +2,44 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { MockGameAdapter } from "./adapters/MockGameAdapter.js";
-import { ProbeGameAdapter } from "./adapters/ProbeGameAdapter.js";
-import { createMcpServer } from "./server.js";
+import { ProbeMcpProxy } from "./adapters/ProbeMcpProxy.js";
+import { createMcpServer, createProxyMcpServer } from "./server.js";
 
 const adapterMode = (process.env.MINDUSTRY_AI_ADAPTER ?? "mock").toLowerCase();
-const adapter =
-  adapterMode === "probe"
-    ? new ProbeGameAdapter({
-        host: process.env.PROBE_HOST,
-        port: process.env.PROBE_PORT ? Number(process.env.PROBE_PORT) : undefined,
-      })
-    : new MockGameAdapter({ autoTick: true });
-const server = createMcpServer(adapter);
+const useProxy = adapterMode === "probe" || Boolean(process.env.MINDUSTRY_SESSION_URL);
 const transport = new StdioServerTransport();
 
-await server.connect(transport);
+if (useProxy) {
+  const proxy = new ProbeMcpProxy({
+    host: process.env.PROBE_HOST,
+    port: process.env.PROBE_PORT ? Number(process.env.PROBE_PORT) : undefined,
+  });
+  const server = createProxyMcpServer(proxy);
+  await server.connect(transport);
 
-const shutdown = async (): Promise<void> => {
-  try {
-    await server.close();
-  } finally {
-    await adapter.close();
-    process.exit(0);
-  }
-};
+  const shutdown = async (): Promise<void> => {
+    try {
+      await server.close();
+    } finally {
+      await proxy.close();
+      process.exit(0);
+    }
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+} else {
+  const adapter = new MockGameAdapter({ autoTick: true });
+  const server = createMcpServer(adapter);
+  await server.connect(transport);
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+  const shutdown = async (): Promise<void> => {
+    try {
+      await server.close();
+    } finally {
+      await adapter.close();
+      process.exit(0);
+    }
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}

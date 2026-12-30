@@ -17,12 +17,12 @@ const transport = new StdioClientTransport({
   stderr: "inherit",
 });
 
-const client = new Client({ name: "mindustry-allowlist-harness", version: "0.1.0" });
+const client = new Client({ name: "mindustry-allowlist-harness", version: "0.2.0" });
 
-function parse(result: unknown): any {
-  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
-  const text = content.find((item) => item.type === "text")?.text ?? "{}";
-  return JSON.parse(text);
+function parse(result: unknown): { data: any; isError: boolean } {
+  const r = result as { content?: { type: string; text?: string }[]; isError?: boolean };
+  const text = (r.content ?? []).find((item) => item.type === "text")?.text ?? "{}";
+  return { data: JSON.parse(text), isError: Boolean(r.isError) };
 }
 
 async function main(): Promise<void> {
@@ -37,8 +37,8 @@ async function main(): Promise<void> {
   } catch {
     moveRejected = true;
   }
-  const ok = names.length === 1 && names[0] === "get_context" && context.ok && moveRejected;
-  console.log(JSON.stringify({ ok, tools: names, contextOk: context.ok, moveRejected }));
+  const ok = names.length === 1 && names[0] === "get_context" && !context.isError && moveRejected;
+  console.log(JSON.stringify({ ok, tools: names, contextOk: !context.isError, moveRejected }));
   if (!ok) process.exitCode = 1;
 }
 
