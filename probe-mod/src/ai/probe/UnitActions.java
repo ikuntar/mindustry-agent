@@ -42,10 +42,27 @@ final class UnitActions {
 
     void handleCommandUnits(ProbeMod.Command command, Jval request, String op) {
         if (!requireLiveAssistant(command)) return;
-        UnitCommand unitCommand = Vars.content.unitCommand(request.getString("command", ""));
-        if (unitCommand == null) {
-            mod.replyError(command, "bad_request", "Unknown unit command");
+        String commandName = request.getString("command", "");
+        String stanceName = request.getString("stance", "");
+        if (commandName.isEmpty() && stanceName.isEmpty()) {
+            mod.replyError(command, "bad_request", "command_units requires command, stance, or both");
             return;
+        }
+        UnitCommand unitCommand = null;
+        if (!commandName.isEmpty()) {
+            unitCommand = Vars.content.unitCommand(commandName);
+            if (unitCommand == null) {
+                mod.replyError(command, "bad_request", "Unknown unit command: " + commandName);
+                return;
+            }
+        }
+        UnitStance stance = null;
+        if (!stanceName.isEmpty()) {
+            stance = mod.findStance(stanceName);
+            if (stance == null) {
+                mod.replyError(command, "bad_request", "Unknown stance: " + stanceName);
+                return;
+            }
         }
         Jval ids = request.get("unitIds");
         if (ids == null || !ids.isArray()) {
@@ -77,7 +94,7 @@ final class UnitActions {
                 mod.replyError(command, "not_commandable", "Unit " + unit.id + " is not CommandAI");
                 return;
             }
-            if (!unit.type.allowCommand(unit, unitCommand)) {
+            if (unitCommand != null && !unit.type.allowCommand(unit, unitCommand)) {
                 mod.replyError(command, "not_commandable", "Unit type does not allow command " + unitCommand.name);
                 return;
             }
@@ -88,7 +105,7 @@ final class UnitActions {
         Vec2 targetPosition = null;
         Unit targetUnit = null;
         Building targetBuilding = null;
-        if (target != null && target.isObject()) {
+        if (unitCommand != null && target != null && target.isObject()) {
             if (target.get("x") != null && target.get("y") != null) {
                 if (!target.get("x").isNumber() || !target.get("y").isNumber()) {
                     mod.replyError(command, "bad_request", "target x/y must be numeric");
@@ -116,25 +133,72 @@ final class UnitActions {
             }
         }
 
-        // Pass 2: apply validated commands.
+        // Pass 2: apply validated commands and/or stance.
         Jval commanded = Jval.newArray();
         for (int i = 0; i < validated.size(); i++) {
             CommandAI commandAI = validated.get(i);
-            commandAI.command(unitCommand);
-            if (targetPosition != null) {
-                if (queue) {
-                    commandAI.commandQueue(targetPosition.cpy());
-                } else {
-                    commandAI.commandPosition(targetPosition.cpy());
+            if (unitCommand != null) {
+                commandAI.command(unitCommand);
+                if (targetPosition != null) {
+                    if (queue) {
+                        commandAI.commandQueue(targetPosition.cpy());
+                    } else {
+                        commandAI.commandPosition(targetPosition.cpy());
+                    }
+                } else if (targetUnit != null) {
+                    commandAI.commandTarget(targetUnit);
+                } else if (targetBuilding != null) {
+                    commandAI.commandTarget(targetBuilding);
                 }
-            } else if (targetUnit != null) {
-                commandAI.commandTarget(targetUnit);
-            } else if (targetBuilding != null) {
-                commandAI.commandTarget(targetBuilding);
+            }
+            if (stance != null) {
+                commandAI.setStance(stance);
             }
             commanded.add(validatedIds.get(i));
         }
-        mod.reply(command, Jval.newObject().put("commanded", commanded));
+        Jval reply = Jval.newObject().put("commanded", commanded).put("units", commanded);
+        if (unitCommand != null) reply.put("command", unitCommand.name);
+        if (stance != null) reply.put("stance", stance.name);
+        mod.reply(command, reply);
+    }
+
+    void handleUnitAbility(ProbeMod.Command command, Jval request, String op) {
+        String action = request.getString("action", "");
+        if ("boost".equals(action)) {
+            handleBoost(command, request, "boost");
+        } else if ("pickup_payload".equals(action)) {
+            handlePickupPayload(command, request, "pickup_payload");
+        } else if ("drop_payload".equals(action)) {
+            handleDropPayload(command, request, "drop_payload");
+        } else {
+            mod.replyError(command, "bad_request", "unit_ability action must be boost, pickup_payload, or drop_payload");
+        }
+    }
+
+    void handleControl(ProbeMod.Command command, Jval request, String op) {
+        String action = request.getString("action", "");
+        if ("possess".equals(action)) {
+            handlePossess(command, request, "possess");
+        } else if ("release".equals(action)) {
+            handleRelease(command, request, "release");
+        } else if ("respawn".equals(action)) {
+            handleRespawn(command, request, "respawn");
+        } else if ("control_building".equals(action)) {
+            handleControlBuilding(command, request, "control_building");
+        } else if ("release_building".equals(action)) {
+            handleReleaseBuilding(command, request, "release_building");
+        } else {
+            mod.replyError(command, "bad_request", "control action must be possess, release, respawn, control_building, or release_building");
+        }
+    }
+
+    void handleStopAction(ProbeMod.Command command, Jval request, String op) {
+        String opId = request.getString("opId", "");
+        if (!opId.isEmpty()) {
+            handleCancel(command, request, "cancel");
+        } else {
+            handleStop(command, request, "stop");
+        }
     }
 
     void handleBoost(ProbeMod.Command command, Jval request, String op) {
@@ -185,8 +249,13 @@ final class UnitActions {
                 mod.replyError(command, "cannot_pickup", "Target unit must be a grounded AI unit");
                 return;
             }
-            if (!targetUnit.within(mod.assistant, mod.assistant.type.hitSize * 2f)) {
-                mod.replyError(command, "out_of_range", "Target unit is outside payload pickup range");
+            float maxPickupUnit = mod.assistant.type.hitSize * 2f;
+            if (!targetUnit.within(mod.assistant, maxPickupUnit)) {
+                float distTiles = ProbeMod.tileOf((float) Math.hypot(targetUnit.x - mod.assistant.x, targetUnit.y - mod.assistant.y));
+                float maxTiles = ProbeMod.tileOf(maxPickupUnit);
+                mod.replyErrorWithDetail(command, "out_of_range",
+                        String.format("Target unit is outside payload pickup range (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                        Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
                 return;
             }
             accepted = payloadc.canPickup(targetUnit);
@@ -207,7 +276,11 @@ final class UnitActions {
             }
             float maxDist = targetBuilding.block.size * 8f * 1.2f + 40f;
             if (!mod.assistant.within(targetBuilding, maxDist)) {
-                mod.replyError(command, "out_of_range", "Target building is outside payload pickup range");
+                float distTiles = ProbeMod.tileOf((float) Math.hypot(targetBuilding.x - mod.assistant.x, targetBuilding.y - mod.assistant.y));
+                float maxTiles = ProbeMod.tileOf(maxDist);
+                mod.replyErrorWithDetail(command, "out_of_range",
+                        String.format("Target building is outside payload pickup range (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                        Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
                 return;
             }
             accepted = payloadc.canPickup(targetBuilding);
@@ -650,6 +723,11 @@ final class UnitActions {
         mod.controller.attackPosition = new Vec2(position.getX(), position.getY());
         ProbeMod.Op result = mod.newOp("attack");
         result.status = "running";
+        int durationTicks = Math.max(1, Math.min(1200, request.getInt("durationTicks", 180)));
+        if ("position".equals(kind)) {
+            result.attackDurationTicks = durationTicks;
+            result.attackInRangeStartTick = -1;
+        }
         int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
         if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
         result.targetUnit = targetUnit;
@@ -661,6 +739,7 @@ final class UnitActions {
                 .put("buildingId", targetBuilding == null ? -1 : targetBuilding.id)
                 .put("x", ProbeMod.tileOf(position.getX()))
                 .put("y", ProbeMod.tileOf(position.getY()));
+        if ("position".equals(kind)) result.data.put("durationTicks", durationTicks);
         mod.reply(command, result.toJson());
     }
 
@@ -703,8 +782,13 @@ final class UnitActions {
             mod.replyError(command, "not_mineable", "Tile has no mineable item for this body");
             return;
         }
-        if (Math.hypot(tile.worldx() - mod.assistant.x, tile.worldy() - mod.assistant.y) > mod.assistant.type.mineRange) {
-            mod.replyError(command, "out_of_range", "Tile is outside mineRange");
+        double mineDistance = Math.hypot(tile.worldx() - mod.assistant.x, tile.worldy() - mod.assistant.y);
+        if (mineDistance > mod.assistant.type.mineRange) {
+            float distTiles = ProbeMod.tileOf((float) mineDistance);
+            float maxTiles = ProbeMod.tileOf(mod.assistant.type.mineRange);
+            mod.replyErrorWithDetail(command, "out_of_range",
+                    String.format("Tile is outside mineRange (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                    Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
             return;
         }
         int targetAmount = Math.max(1, request.getInt("untilAmount", 1));

@@ -47,38 +47,66 @@ import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.ControlBlock;
+import mindustry.world.blocks.defense.ForceProjector;
+import mindustry.world.blocks.defense.MendProjector;
+import mindustry.world.blocks.defense.OverdriveProjector;
 import mindustry.world.blocks.defense.Wall;
+import mindustry.world.blocks.defense.turrets.ContinuousTurret;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
+import mindustry.world.blocks.defense.turrets.LaserTurret;
 import mindustry.world.blocks.defense.turrets.LiquidTurret;
+import mindustry.world.blocks.defense.turrets.PowerTurret;
 import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.distribution.BufferedItemBridge;
 import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.DirectionBridge;
+import mindustry.world.blocks.distribution.Duct;
 import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.distribution.MassDriver;
+import mindustry.world.blocks.distribution.OverflowGate;
+import mindustry.world.blocks.distribution.Router;
+import mindustry.world.blocks.distribution.Sorter;
+import mindustry.world.blocks.distribution.StackConveyor;
 import mindustry.world.blocks.environment.Floor;
+import mindustry.world.blocks.heat.HeatProducer;
+import mindustry.world.blocks.liquid.Conduit;
+import mindustry.world.blocks.liquid.LiquidRouter;
 import mindustry.world.blocks.logic.LogicBlock;
 import mindustry.world.blocks.payloads.BuildPayload;
 import mindustry.world.blocks.payloads.Payload;
 import mindustry.world.blocks.payloads.UnitPayload;
+import mindustry.world.blocks.power.Battery;
 import mindustry.world.blocks.power.PowerGenerator;
 import mindustry.world.blocks.power.PowerGraph;
 import mindustry.world.blocks.power.PowerNode;
+import mindustry.world.blocks.power.ThermalGenerator;
+import mindustry.world.blocks.production.AttributeCrafter;
 import mindustry.world.blocks.production.BeamDrill;
 import mindustry.world.blocks.production.BurstDrill;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
+import mindustry.world.blocks.production.HeatCrafter;
 import mindustry.world.blocks.production.Pump;
 import mindustry.world.blocks.production.Separator;
 import mindustry.world.blocks.production.SolidPump;
 import mindustry.world.blocks.production.WallCrafter;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+import mindustry.world.blocks.storage.StorageBlock;
+import mindustry.world.blocks.storage.Unloader;
 import mindustry.world.blocks.units.Reconstructor;
 import mindustry.world.blocks.units.UnitAssembler;
 import mindustry.world.blocks.units.UnitFactory;
+import mindustry.world.consumers.ConsumeCoolant;
+import mindustry.world.consumers.ConsumeItemExplosive;
+import mindustry.world.consumers.ConsumeItemFlammable;
+import mindustry.world.consumers.ConsumeItemRadioactive;
 import mindustry.world.consumers.ConsumeItems;
 import mindustry.world.consumers.ConsumeLiquid;
+import mindustry.world.consumers.ConsumeLiquidFlammable;
 import mindustry.world.consumers.ConsumeLiquids;
 import mindustry.world.consumers.ConsumePower;
+import mindustry.world.meta.Attribute;
 import mindustry.world.modules.ItemModule;
 
 import ai.probe.http.HttpExchange;
@@ -749,16 +777,25 @@ public class ProbeMod extends Mod {
                     for (var weapon : assistant.type.weapons) range = Math.max(range, weapon.range());
                     float distance = (float) Math.hypot(op.targetPosition.x - assistant.x, op.targetPosition.y - assistant.y);
                     if (distance <= range) {
-                        op.status = "done";
-                        op.progress = 1f;
-                        op.data = Jval.newObject()
-                                .put("kind", "position")
-                                .put("x", tileOf(op.targetPosition.x))
-                                .put("y", tileOf(op.targetPosition.y))
-                                .put("inRange", true);
-                        controller.attackPosition = null;
-                        assistant.controlWeapons(false);
-                        assistant.isShooting = false;
+                        if (op.attackInRangeStartTick < 0) {
+                            op.attackInRangeStartTick = Vars.state.tick;
+                        }
+                        double elapsed = Vars.state.tick - op.attackInRangeStartTick;
+                        int duration = Math.max(1, op.attackDurationTicks);
+                        op.progress = Math.max(0f, Math.min(0.99f, (float) (elapsed / duration)));
+                        if (elapsed >= duration) {
+                            op.status = "done";
+                            op.progress = 1f;
+                            op.data = Jval.newObject()
+                                    .put("kind", "position")
+                                    .put("x", tileOf(op.targetPosition.x))
+                                    .put("y", tileOf(op.targetPosition.y))
+                                    .put("inRange", true)
+                                    .put("durationTicks", duration);
+                            controller.attackPosition = null;
+                            assistant.controlWeapons(false);
+                            assistant.isShooting = false;
+                        }
                     }
                 }
             } else if ("mine".equals(op.kind)) {
@@ -1276,15 +1313,30 @@ public class ProbeMod extends Mod {
         }
         if (building instanceof ItemBridge.ItemBridgeBuild bridge) {
             Jval incoming = Jval.newArray();
-            for (int i = 0; i < bridge.incoming.size; i++) incoming.add(bridge.incoming.items[i]);
+            Jval incomingTiles = Jval.newArray();
+            for (int i = 0; i < bridge.incoming.size; i++) {
+                int packed = bridge.incoming.items[i];
+                incoming.add(packed);
+                if (packed != -1) {
+                    Point2 unpacked = Point2.unpack(packed);
+                    incomingTiles.add(Jval.newObject().put("x", unpacked.x).put("y", unpacked.y));
+                }
+            }
             Jval bridgeJson = Jval.newObject()
                     .put("link", bridge.link)
                     .put("incoming", incoming)
+                    .put("incomingTiles", incomingTiles)
                     .put("transportTime", building.block instanceof ItemBridge itemBridge ? itemBridge.transportTime : 0f)
                     .put("transportCounter", bridge.transportCounter)
                     .put("warmup", bridge.warmup)
                     .put("moved", bridge.moved)
                     .put("wasMoved", bridge.wasMoved);
+            if (bridge.link != -1) {
+                Point2 linkPos = Point2.unpack(bridge.link);
+                bridgeJson.put("linkTile", Jval.newObject().put("x", linkPos.x).put("y", linkPos.y));
+            } else {
+                bridgeJson.put("linkTile", Jval.NULL);
+            }
             if (building.block instanceof BufferedItemBridge buffered) {
                 bridgeJson.put("bufferCapacity", buffered.bufferCapacity)
                         .put("speed", buffered.speed)
@@ -1619,323 +1671,228 @@ public class ProbeMod extends Mod {
             return;
         }
 
-        if (pausedState && !OpRegistry.isReadOnly(op) && !"resume".equals(op)) {
+        if (pausedState && !OpRegistry.isReadOnly(op) && !"resume".equals(op)
+                && !("set_game_paused".equals(op) && !request.getBool("paused", true))
+                && !("build_queue".equals(op) && "get".equals(request.getString("action", "get")))) {
             replyError(command, "game_paused", "Game is paused");
             return;
         }
 
-                if ("hello".equals(op)) {
+        if ("hello".equals(op)) {
             metaActions.handleHello(command, request, op);
             return;
         }
-
-                if ("ping".equals(op)) {
+        if ("ping".equals(op)) {
             metaActions.handlePing(command, request, op);
             return;
         }
-
-                if ("get_map_manifest".equals(op)) {
-            readActions.handleGetMapManifest(command, request, op);
+        if ("set_game_paused".equals(op)) {
+            metaActions.handleSetGamePaused(command, request, op);
             return;
         }
-
-                if ("get_context".equals(op)) {
+        if ("get_map_summary".equals(op)) {
+            readActions.handleGetMapSummary(command, request, op);
+            return;
+        }
+        if ("get_context".equals(op)) {
             readActions.handleGetContext(command, request, op);
             return;
         }
-
-                if ("get_action_result".equals(op)) {
-            readActions.handleGetActionResult(command, request, op);
+        if ("get_action_status".equals(op)) {
+            readActions.handleGetActionStatus(command, request, op);
             return;
         }
-
-                if ("get_action_log".equals(op)) {
-            readActions.handleGetActionLog(command, request, op);
-            return;
-        }
-
-                if ("get_events".equals(op)) {
+        if ("get_events".equals(op)) {
             readActions.handleGetEvents(command, request, op);
             return;
         }
-
-                if ("get_content".equals(op)) {
+        if ("get_content".equals(op)) {
             readActions.handleGetContent(command, request, op);
             return;
         }
-
-                if ("get_config_schema".equals(op)) {
+        if ("get_config_schema".equals(op)) {
             readActions.handleGetConfigSchema(command, request, op);
             return;
         }
-
-                if ("get_tile".equals(op)) {
+        if ("get_tile".equals(op)) {
             readActions.handleGetTile(command, request, op);
             return;
         }
-
-                if ("get_spawns".equals(op)) {
-            readActions.handleGetSpawns(command, request, op);
+        if ("get_wave_info".equals(op)) {
+            readActions.handleGetWaveInfo(command, request, op);
             return;
         }
-
-                if ("get_capabilities".equals(op)) {
+        if ("find_resources".equals(op)) {
+            readActions.handleFindResources(command, request, op);
+            return;
+        }
+        if ("list_buildings".equals(op)) {
+            readActions.handleListBuildings(command, request, op);
+            return;
+        }
+        if ("get_capabilities".equals(op)) {
             readActions.handleGetCapabilities(command, request, op);
             return;
         }
-
-                if ("query_area".equals(op)) {
-            readActions.handleQueryArea(command, request, op);
+        if ("scan_entities".equals(op)) {
+            readActions.handleScanEntities(command, request, op);
             return;
         }
-
-                if ("get_area".equals(op)) {
-            readActions.handleGetArea(command, request, op);
+        if ("get_tiles".equals(op)) {
+            readActions.handleGetTiles(command, request, op);
             return;
         }
-
-                if ("withdraw".equals(op) || "deposit".equals(op)) {
-            buildActions.handleWithdrawDeposit(command, request, op);
+        if ("transfer_items".equals(op)) {
+            buildActions.handleTransferItems(command, request, op);
             return;
         }
-
-                if ("configure".equals(op)) {
+        if ("configure".equals(op)) {
             buildActions.handleConfigure(command, request, op);
             return;
         }
-
-                if ("command_units".equals(op)) {
+        if ("command_units".equals(op)) {
             unitActions.handleCommandUnits(command, request, op);
             return;
         }
-
-                if ("boost".equals(op)) {
-            unitActions.handleBoost(command, request, op);
+        if ("unit_ability".equals(op)) {
+            unitActions.handleUnitAbility(command, request, op);
             return;
         }
-
-                if ("pickup_payload".equals(op)) {
-            unitActions.handlePickupPayload(command, request, op);
+        if ("control".equals(op)) {
+            unitActions.handleControl(command, request, op);
             return;
         }
-
-                if ("drop_payload".equals(op)) {
-            unitActions.handleDropPayload(command, request, op);
+        if ("stop_action".equals(op)) {
+            unitActions.handleStopAction(command, request, op);
             return;
         }
-
-                if ("set_stance".equals(op)) {
-            unitActions.handleSetStance(command, request, op);
+        if ("build_queue".equals(op)) {
+            buildActions.handleBuildQueue(command, request, op);
             return;
         }
-
-                if ("stop".equals(op)) {
-            unitActions.handleStop(command, request, op);
-            return;
-        }
-
-                if ("get_queue".equals(op)) {
-            readActions.handleGetQueue(command, request, op);
-            return;
-        }
-
-                if ("get_flow".equals(op)) {
+        if ("get_flow".equals(op)) {
             readActions.handleGetFlow(command, request, op);
             return;
         }
-
-                if ("pause_queue".equals(op) || "resume_queue".equals(op)) {
-            buildActions.handlePauseQueueResumeQueue(command, request, op);
-            return;
-        }
-
-                if ("clear_queue".equals(op)) {
-            buildActions.handleClearQueue(command, request, op);
-            return;
-        }
-
-                if ("spawn_ally".equals(op)) {
-            debugActions.handleSpawnAlly(command, request, op);
-            return;
-        }
-
-                if ("set_type_player_controllable".equals(op)) {
-            debugActions.handleSetTypePlayerControllable(command, request, op);
-            return;
-        }
-
-                if ("list_unit_types".equals(op)) {
-            readActions.handleListUnitTypes(command, request, op);
-            return;
-        }
-
-                if ("set_possession_allowed".equals(op)) {
-            debugActions.handleSetPossessionAllowed(command, request, op);
-            return;
-        }
-
-                if ("set_pause_disabled".equals(op)) {
-            debugActions.handleSetPauseDisabled(command, request, op);
-            return;
-        }
-
-                if ("rotate_data_token".equals(op)) {
-            metaActions.handleRotateDataToken(command, request, op);
-            return;
-        }
-
-                if ("start_wave".equals(op)) {
-            debugActions.handleStartWave(command, request, op);
-            return;
-        }
-
-                if ("set_core_items".equals(op)) {
-            debugActions.handleSetCoreItems(command, request, op);
-            return;
-        }
-
-                if ("give".equals(op)) {
-            debugActions.handleGive(command, request, op);
-            return;
-        }
-
-                if ("remove_unit".equals(op)) {
-            debugActions.handleRemoveUnit(command, request, op);
-            return;
-        }
-
-                if ("kill_assistant".equals(op)) {
-            debugActions.handleKillAssistant(command, request, op);
-            return;
-        }
-
-                if ("set_health".equals(op)) {
-            debugActions.handleSetHealth(command, request, op);
-            return;
-        }
-
-                if ("destroy_core".equals(op)) {
-            debugActions.handleDestroyCore(command, request, op);
-            return;
-        }
-
-                if ("possess".equals(op)) {
-            unitActions.handlePossess(command, request, op);
-            return;
-        }
-
-                if ("control_building".equals(op)) {
-            unitActions.handleControlBuilding(command, request, op);
-            return;
-        }
-
-                if ("release_building".equals(op)) {
-            unitActions.handleReleaseBuilding(command, request, op);
-            return;
-        }
-
-                if ("release".equals(op)) {
-            unitActions.handleRelease(command, request, op);
-            return;
-        }
-
-                if ("respawn".equals(op)) {
-            unitActions.handleRespawn(command, request, op);
-            return;
-        }
-
-                if ("list_controllable_blocks".equals(op)) {
-            readActions.handleListControllableBlocks(command, request, op);
-            return;
-        }
-
-                if ("spawn_ally_building".equals(op)) {
-            debugActions.handleSpawnAllyBuilding(command, request, op);
-            return;
-        }
-
-                if ("spawn_enemy_building".equals(op)) {
-            debugActions.handleSpawnEnemyBuilding(command, request, op);
-            return;
-        }
-
-                if ("spawn_ally_core".equals(op)) {
-            debugActions.handleSpawnAllyCore(command, request, op);
-            return;
-        }
-
-                if ("get_tech_tree".equals(op)) {
+        if ("get_tech_tree".equals(op)) {
             readActions.handleGetTechTree(command, request, op);
             return;
         }
-
-                if ("research".equals(op)) {
+        if ("research".equals(op)) {
             buildActions.handleResearch(command, request, op);
             return;
         }
-
-                if ("deconstruct".equals(op)) {
+        if ("deconstruct".equals(op)) {
             buildActions.handleDeconstruct(command, request, op);
             return;
         }
-
-                if ("repair".equals(op)) {
+        if ("repair".equals(op)) {
             buildActions.handleRepair(command, request, op);
             return;
         }
-
-                if ("cancel".equals(op)) {
-            unitActions.handleCancel(command, request, op);
-            return;
-        }
-
-                if ("set_floor".equals(op)) {
-            debugActions.handleSetFloor(command, request, op);
-            return;
-        }
-
-                if ("damage_building".equals(op)) {
-            debugActions.handleDamageBuilding(command, request, op);
-            return;
-        }
-
-                if ("attack".equals(op)) {
+        if ("attack".equals(op)) {
             unitActions.handleAttack(command, request, op);
             return;
         }
-
-                if ("follow".equals(op)) {
+        if ("follow".equals(op)) {
             unitActions.handleFollow(command, request, op);
             return;
         }
-
-                if ("mine".equals(op)) {
+        if ("mine".equals(op)) {
             unitActions.handleMine(command, request, op);
             return;
         }
-
-                if ("get_unit".equals(op)) {
+        if ("get_unit".equals(op)) {
             readActions.handleGetUnit(command, request, op);
             return;
         }
-
-                if ("emit_event".equals(op)) {
-            debugActions.handleEmitEvent(command, request, op);
-            return;
-        }
-
-                if ("spawn_enemy".equals(op)) {
-            debugActions.handleSpawnEnemy(command, request, op);
-            return;
-        }
-
-                if ("move_to".equals(op)) {
+        if ("move_to".equals(op)) {
             unitActions.handleMoveTo(command, request, op);
             return;
         }
-
-                if ("build".equals(op)) {
+        if ("build".equals(op)) {
             buildActions.handleBuild(command, request, op);
+            return;
+        }
+        if ("list_controllable_blocks".equals(op)) {
+            readActions.handleListControllableBlocks(command, request, op);
+            return;
+        }
+        if ("rotate_data_token".equals(op)) {
+            metaActions.handleRotateDataToken(command, request, op);
+            return;
+        }
+        // Debug/test fixtures (already gated by OpRegistry.isDebug && DEBUG_OPS above).
+        if ("spawn_ally".equals(op)) {
+            debugActions.handleSpawnAlly(command, request, op);
+            return;
+        }
+        if ("set_type_player_controllable".equals(op)) {
+            debugActions.handleSetTypePlayerControllable(command, request, op);
+            return;
+        }
+        if ("set_possession_allowed".equals(op)) {
+            debugActions.handleSetPossessionAllowed(command, request, op);
+            return;
+        }
+        if ("set_pause_disabled".equals(op)) {
+            debugActions.handleSetPauseDisabled(command, request, op);
+            return;
+        }
+        if ("start_wave".equals(op)) {
+            debugActions.handleStartWave(command, request, op);
+            return;
+        }
+        if ("set_core_items".equals(op)) {
+            debugActions.handleSetCoreItems(command, request, op);
+            return;
+        }
+        if ("give".equals(op)) {
+            debugActions.handleGive(command, request, op);
+            return;
+        }
+        if ("remove_unit".equals(op)) {
+            debugActions.handleRemoveUnit(command, request, op);
+            return;
+        }
+        if ("kill_assistant".equals(op)) {
+            debugActions.handleKillAssistant(command, request, op);
+            return;
+        }
+        if ("set_health".equals(op)) {
+            debugActions.handleSetHealth(command, request, op);
+            return;
+        }
+        if ("destroy_core".equals(op)) {
+            debugActions.handleDestroyCore(command, request, op);
+            return;
+        }
+        if ("spawn_ally_building".equals(op)) {
+            debugActions.handleSpawnAllyBuilding(command, request, op);
+            return;
+        }
+        if ("spawn_enemy_building".equals(op)) {
+            debugActions.handleSpawnEnemyBuilding(command, request, op);
+            return;
+        }
+        if ("spawn_ally_core".equals(op)) {
+            debugActions.handleSpawnAllyCore(command, request, op);
+            return;
+        }
+        if ("set_floor".equals(op)) {
+            debugActions.handleSetFloor(command, request, op);
+            return;
+        }
+        if ("damage_building".equals(op)) {
+            debugActions.handleDamageBuilding(command, request, op);
+            return;
+        }
+        if ("emit_event".equals(op)) {
+            debugActions.handleEmitEvent(command, request, op);
+            return;
+        }
+        if ("spawn_enemy".equals(op)) {
+            debugActions.handleSpawnEnemy(command, request, op);
             return;
         }
 
@@ -1995,17 +1952,25 @@ public class ProbeMod extends Mod {
                 .put("effect", liquid.effect == null ? "" : liquid.effect.name);
     }
 
+    static Jval finiteOrNull(float value) {
+        return Float.isFinite(value) ? Jval.valueOf(value) : Jval.NULL;
+    }
+
+    static float finiteOrZero(float value) {
+        return Float.isFinite(value) ? value : 0f;
+    }
+
     private Jval ammoJson(String kind, String name, BulletType bullet) {
         return Jval.newObject()
                 .put(kind, name)
-                .put("ammoMultiplier", bullet.ammoMultiplier)
-                .put("ammoPerItem", bullet.ammoMultiplier)
-                .put("reloadMultiplier", bullet.reloadMultiplier)
-                .put("rangeChange", bullet.rangeChange)
-                .put("damage", bullet.damage)
-                .put("splashDamage", bullet.splashDamage)
-                .put("lifetime", bullet.lifetime)
-                .put("speed", bullet.speed)
+                .put("ammoMultiplier", finiteOrZero(bullet.ammoMultiplier))
+                .put("ammoPerItem", finiteOrZero(bullet.ammoMultiplier))
+                .put("reloadMultiplier", finiteOrZero(bullet.reloadMultiplier))
+                .put("rangeChange", finiteOrZero(tileOf(bullet.rangeChange)))
+                .put("damage", finiteOrZero(bullet.damage))
+                .put("splashDamage", finiteOrZero(bullet.splashDamage))
+                .put("lifetime", finiteOrNull(bullet.lifetime))
+                .put("speed", finiteOrZero(bullet.speed))
                 .put("collidesAir", bullet.collidesAir)
                 .put("collidesGround", bullet.collidesGround)
                 .put("bullet", bullet.getClass().getSimpleName());
@@ -2029,23 +1994,67 @@ public class ProbeMod extends Mod {
             for (var entry : liquidTurret.ammoTypes.entries()) {
                 ammoTypes.add(ammoJson("liquid", entry.key.name, entry.value));
             }
+        } else if (turret instanceof PowerTurret powerTurret && powerTurret.shootType != null) {
+            ammoTypes.add(ammoJson("energy", "power", powerTurret.shootType));
+        } else if (turret instanceof LaserTurret laserTurret && laserTurret.shootType != null) {
+            ammoTypes.add(ammoJson("energy", "power", laserTurret.shootType));
+        } else if (turret instanceof ContinuousTurret continuousTurret && continuousTurret.shootType != null) {
+            ammoTypes.add(ammoJson("energy", "power", continuousTurret.shootType));
         }
+        result.put("inaccuracy", turret.inaccuracy)
+                .put("shots", turret.shoot == null ? 1 : turret.shoot.shots);
+        if (turret.heatRequirement > 0f) result.put("heatRequirement", turret.heatRequirement);
         if (ammoTypes.asArray().size > 0) result.put("ammoTypes", ammoTypes);
         return result;
     }
 
-    private String blockRole(Block block) {
+    static String blockRoleStatic(Block block) {
         if (block instanceof Drill || block instanceof BeamDrill || block instanceof BurstDrill) return "drill";
         if (block instanceof Pump) return "pump";
         if (block instanceof Turret) return "turret";
         if (block instanceof CoreBlock) return "core";
         if (block instanceof UnitFactory || block instanceof Reconstructor || block instanceof UnitAssembler) return "unit-factory";
         if (block instanceof GenericCrafter || block instanceof Separator || block instanceof WallCrafter) return "factory";
-        if (block instanceof PowerGenerator || block instanceof PowerNode) return "power";
-        if (block instanceof Conveyor) return "conveyor";
+        if (block instanceof PowerGenerator || block instanceof PowerNode || block instanceof Battery) return "power";
+        if (block instanceof Conveyor || block instanceof Duct || block instanceof StackConveyor) return "conveyor";
+        if (block instanceof ItemBridge || block instanceof MassDriver || block instanceof Sorter
+                || block instanceof Router || block instanceof OverflowGate || block instanceof Unloader
+                || block instanceof DirectionBridge) return "distribution";
+        if (block instanceof Conduit || block instanceof LiquidRouter) return "liquid";
+        if (block instanceof StorageBlock) return "storage";
         if (block instanceof Wall) return "wall";
         if (block instanceof LogicBlock) return "logic";
+        if (block instanceof MendProjector || block instanceof ForceProjector || block instanceof OverdriveProjector) return "effect";
         return "block";
+    }
+
+    private String blockRole(Block block) {
+        return blockRoleStatic(block);
+    }
+
+    static Jval floorAttributesJson(Floor floor) {
+        Jval attrs = Jval.newObject();
+        if (floor == null || floor.attributes == null) return attrs;
+        for (Attribute attr : Attribute.all) {
+            float val = floor.attributes.get(attr);
+            if (val != 0f) attrs.put(attr.name, val);
+        }
+        return attrs;
+    }
+
+    static Jval floorMetaJson(Floor floor) {
+        return Jval.newObject()
+                .put("name", floor.name)
+                .put("itemDrop", floor.itemDrop == null ? "" : floor.itemDrop.name)
+                .put("dropHardness", floor.itemDrop == null ? -1 : floor.itemDrop.hardness)
+                .put("liquidDrop", floor.liquidDrop == null ? "" : floor.liquidDrop.name)
+                .put("liquidMultiplier", floor.liquidMultiplier)
+                .put("wallOre", floor.wallOre)
+                .put("isLiquid", floor.isLiquid)
+                .put("isDeep", floor.isDeep())
+                .put("drownTime", finiteOrNull(floor.drownTime))
+                .put("speedMultiplier", finiteOrZero(floor.speedMultiplier))
+                .put("attributes", floorAttributesJson(floor));
     }
 
     private Jval blockFunctionalJson(Block block) {
@@ -2124,7 +2133,18 @@ public class ProbeMod extends Mod {
                 .put("update", block.update)
                 .put("functional", blockFunctionalJson(block))
                 .put("buildTimeTicks", block.buildTime)
-                .put("itemCapacity", block.itemCapacity);
+                .put("itemCapacity", block.itemCapacity)
+                .put("liquidCapacity", block.liquidCapacity)
+                .put("floating", block.floating)
+                .put("fogRadius", block.fogRadius)
+                .put("placeableLiquid", block.placeableLiquid)
+                .put("requiresWater", block.requiresWater)
+                .put("unitCapModifier", block.unitCapModifier)
+                .put("absorbLasers", block.absorbLasers)
+                .put("insulated", block.insulated);
+        if (block instanceof Floor floor) {
+            result.put("floor", floorMetaJson(floor));
+        }
         if (block instanceof Turret turret) result.put("turret", turretParameters(turret));
         Jval inputs = Jval.newArray();
         for (mindustry.world.consumers.Consume consume : block.consumers) {
@@ -2136,6 +2156,39 @@ public class ProbeMod extends Mod {
                             .put("optional", consume.optional)
                             .put("booster", consume.booster));
                 }
+            } else if (consume instanceof ConsumeItemFlammable flammable) {
+                Jval valid = Jval.newArray();
+                for (Item item : Vars.content.items()) {
+                    if (item.flammability >= flammable.minFlammability) valid.add(item.name);
+                }
+                inputs.add(Jval.newObject()
+                        .put("kind", "flammable_item")
+                        .put("minFlammability", flammable.minFlammability)
+                        .put("validItems", valid)
+                        .put("optional", consume.optional)
+                        .put("booster", consume.booster));
+            } else if (consume instanceof ConsumeItemRadioactive radioactive) {
+                Jval valid = Jval.newArray();
+                for (Item item : Vars.content.items()) {
+                    if (item.radioactivity >= radioactive.minRadioactivity) valid.add(item.name);
+                }
+                inputs.add(Jval.newObject()
+                        .put("kind", "radioactive_item")
+                        .put("minRadioactivity", radioactive.minRadioactivity)
+                        .put("validItems", valid)
+                        .put("optional", consume.optional)
+                        .put("booster", consume.booster));
+            } else if (consume instanceof ConsumeItemExplosive explosive) {
+                Jval valid = Jval.newArray();
+                for (Item item : Vars.content.items()) {
+                    if (item.explosiveness >= explosive.minExplosiveness) valid.add(item.name);
+                }
+                inputs.add(Jval.newObject()
+                        .put("kind", "explosive_item")
+                        .put("minExplosiveness", explosive.minExplosiveness)
+                        .put("validItems", valid)
+                        .put("optional", consume.optional)
+                        .put("booster", consume.booster));
             } else if (consume instanceof ConsumeLiquids liquidConsume) {
                 for (LiquidStack stack : liquidConsume.liquids) {
                     inputs.add(Jval.newObject()
@@ -2150,6 +2203,25 @@ public class ProbeMod extends Mod {
                         .put("liquid", liquidConsume.liquid.name)
                         .put("amount", liquidConsume.amount)
                         .put("amountPerSecond", liquidConsume.amount * 60f)
+                        .put("optional", consume.optional)
+                        .put("booster", consume.booster));
+            } else if (consume instanceof ConsumeLiquidFlammable flammableLiquid) {
+                inputs.add(Jval.newObject()
+                        .put("kind", "flammable_liquid")
+                        .put("minFlammability", flammableLiquid.minFlammability)
+                        .put("amount", flammableLiquid.amount)
+                        .put("amountPerSecond", flammableLiquid.amount * 60f)
+                        .put("optional", consume.optional)
+                        .put("booster", consume.booster));
+            } else if (consume instanceof ConsumeCoolant coolant) {
+                inputs.add(Jval.newObject()
+                        .put("kind", "coolant")
+                        .put("amount", coolant.amount)
+                        .put("amountPerSecond", coolant.amount * 60f)
+                        .put("maxTemp", coolant.maxTemp)
+                        .put("maxFlammability", coolant.maxFlammability)
+                        .put("allowLiquid", coolant.allowLiquid)
+                        .put("allowGas", coolant.allowGas)
                         .put("optional", consume.optional)
                         .put("booster", consume.booster));
             }
@@ -2187,23 +2259,77 @@ public class ProbeMod extends Mod {
             float liquidPerSecond = pump instanceof SolidPump
                     ? pump.pumpAmount * 60f
                     : pump.pumpAmount * 60f * pump.size * pump.size;
-            result.put("pumpAmountPerTick", pump.pumpAmount)
-                    .put("liquidPerSecond", liquidPerSecond)
-                    .put("liquidSource", "tile.floor.liquidDrop; query get_tile/get_area");
+            result.put("pumpAmountPerTick", finiteOrZero(pump.pumpAmount))
+                    .put("liquidPerSecond", finiteOrNull(liquidPerSecond))
+                    .put("liquidSource", "tile.floor.liquidDrop; query get_tile/get_tiles");
         }
         if (block.consPower != null) {
             ConsumePower power = block.consPower;
             result.put("power", Jval.newObject()
-                    .put("usagePerTick", power.usage)
-                    .put("usePerSecond", power.usage * 60f)
-                    .put("capacity", power.capacity)
+                    .put("usagePerTick", finiteOrNull(power.usage))
+                    .put("usePerSecond", finiteOrNull(power.usage * 60f))
+                    .put("capacity", finiteOrZero(power.capacity))
                     .put("buffered", power.buffered));
         }
         if (block instanceof PowerGenerator generator) {
-            result.put("powerProductionPerSecond", generator.powerProduction * 60f);
+            result.put("powerProductionPerSecond", finiteOrNull(generator.powerProduction * 60f));
         }
         if (block instanceof PowerNode node) {
-            result.put("laserRangeTiles", node.laserRange);
+            result.put("laserRangeTiles", node.laserRange)
+                    .put("maxNodes", node.maxNodes);
+        }
+        if (block instanceof ItemBridge bridge) {
+            result.put("rangeTiles", bridge.range);
+        }
+        if (block instanceof MassDriver driver) {
+            result.put("rangeTiles", tileOf(driver.range))
+                    .put("reloadTicks", driver.reload);
+        }
+        if (block instanceof Duct duct) {
+            result.put("speedTicks", duct.speed)
+                    .put("itemsPerSecond", duct.speed > 0f ? 60f / duct.speed : 0f);
+        }
+        if (block instanceof StackConveyor stack) {
+            result.put("speed", stack.speed)
+                    .put("itemsPerSecond", stack.speed * 60f * stack.itemCapacity);
+        }
+        if (block instanceof AttributeCrafter attrCrafter && attrCrafter.attribute != null) {
+            result.put("attribute", attrCrafter.attribute.name)
+                    .put("baseEfficiency", attrCrafter.baseEfficiency)
+                    .put("minEfficiency", attrCrafter.minEfficiency);
+        }
+        if (block instanceof ThermalGenerator thermal && thermal.attribute != null) {
+            result.put("attribute", thermal.attribute.name)
+                    .put("minEfficiency", thermal.minEfficiency);
+        }
+        if (block instanceof SolidPump solidPump && solidPump.attribute != null) {
+            result.put("attribute", solidPump.attribute.name)
+                    .put("baseEfficiency", solidPump.baseEfficiency);
+        }
+        if (block instanceof MendProjector mend) {
+            result.put("rangeTiles", tileOf(mend.range))
+                    .put("healPercent", mend.healPercent)
+                    .put("reloadTicks", mend.reload)
+                    .put("phaseBoost", mend.phaseBoost)
+                    .put("phaseRangeBoostTiles", tileOf(mend.phaseRangeBoost));
+        }
+        if (block instanceof ForceProjector force) {
+            result.put("radiusTiles", tileOf(force.radius))
+                    .put("shieldHealth", force.shieldHealth)
+                    .put("phaseRadiusBoostTiles", tileOf(force.phaseRadiusBoost))
+                    .put("phaseShieldBoost", force.phaseShieldBoost);
+        }
+        if (block instanceof OverdriveProjector overdrive) {
+            result.put("rangeTiles", tileOf(overdrive.range))
+                    .put("speedBoost", overdrive.speedBoost)
+                    .put("speedBoostPhase", overdrive.speedBoostPhase)
+                    .put("phaseRangeBoostTiles", tileOf(overdrive.phaseRangeBoost));
+        }
+        if (block instanceof HeatCrafter heatCrafter) {
+            result.put("heatRequirement", heatCrafter.heatRequirement);
+        }
+        if (block instanceof HeatProducer heatProducer) {
+            result.put("heatOutput", heatProducer.heatOutput);
         }
         if (block instanceof Conveyor conveyor) {
             result.put("beltSpeed", conveyor.displayedSpeed)
@@ -2290,7 +2416,10 @@ public class ProbeMod extends Mod {
             result.put("unitType", core.unitType.name);
         }
         if (block instanceof Wall wall) {
-            result.put("armor", wall.armor);
+            result.put("armor", wall.armor)
+                    .put("chanceDeflect", wall.chanceDeflect)
+                    .put("absorbLasers", wall.absorbLasers)
+                    .put("insulated", wall.insulated);
         }
         return result;
     }
@@ -2309,24 +2438,24 @@ public class ProbeMod extends Mod {
             if (weapon == null) continue;
             Jval entry = Jval.newObject()
                     .put("name", weapon.name == null ? "" : weapon.name)
-                    .put("reloadTicks", weapon.reload)
+                    .put("reloadTicks", finiteOrZero(weapon.reload))
                     .put("display", weapon.display)
                     .put("controllable", weapon.controllable)
                     .put("rotate", weapon.rotate)
-                    .put("inaccuracy", weapon.inaccuracy)
-                    .put("shootCone", weapon.shootCone);
+                    .put("inaccuracy", finiteOrZero(weapon.inaccuracy))
+                    .put("shootCone", finiteOrZero(weapon.shootCone));
             try {
-                entry.put("range", tileOf(weapon.range()));
+                entry.put("range", finiteOrZero(tileOf(weapon.range())));
             } catch (Throwable ignored) {
                 entry.put("range", 0f);
             }
             try {
-                entry.put("shotsPerSecond", weapon.shotsPerSec());
+                entry.put("shotsPerSecond", finiteOrZero(weapon.shotsPerSec()));
             } catch (Throwable ignored) {
                 entry.put("shotsPerSecond", 0f);
             }
             try {
-                entry.put("dpsEstimate", weapon.dps());
+                entry.put("dpsEstimate", finiteOrZero(weapon.dps()));
             } catch (Throwable ignored) {
                 entry.put("dpsEstimate", 0f);
             }
@@ -2335,13 +2464,13 @@ public class ProbeMod extends Mod {
                 entry.put("damage", bullet.damage);
                 entry.put("bullet", Jval.newObject()
                         .put("type", bullet.getClass().getSimpleName())
-                        .put("damage", bullet.damage)
-                        .put("splashDamage", bullet.splashDamage)
-                        .put("splashDamageRadius", bullet.splashDamageRadius)
-                        .put("speed", bullet.speed)
-                        .put("lifetimeTicks", bullet.lifetime)
-                        .put("range", bullet.range)
-                        .put("hitSize", bullet.hitSize)
+                        .put("damage", finiteOrZero(bullet.damage))
+                        .put("splashDamage", finiteOrZero(bullet.splashDamage))
+                        .put("splashDamageRadius", finiteOrZero(tileOf(bullet.splashDamageRadius)))
+                        .put("speed", finiteOrZero(bullet.speed))
+                        .put("lifetimeTicks", finiteOrNull(bullet.lifetime))
+                        .put("range", finiteOrZero(tileOf(bullet.range)))
+                        .put("hitSize", finiteOrZero(tileOf(bullet.hitSize)))
                         .put("pierce", bullet.pierce)
                         .put("pierceCap", bullet.pierceCap));
             }
@@ -2360,12 +2489,270 @@ public class ProbeMod extends Mod {
                 .put("armor", type.armor)
                 .put("speed", type.speed)
                 .put("buildSpeed", type.buildSpeed)
+                .put("buildRange", tileOf(type.buildRange))
+                .put("canHeal", type.canHeal)
+                .put("targetAir", type.targetAir)
+                .put("targetGround", type.targetGround)
+                .put("naval", type.naval)
+                .put("hovering", type.hovering)
+                .put("canDrown", type.canDrown)
+                .put("hitSize", tileOf(type.hitSize))
+                .put("fogRadius", type.fogRadius)
                 .put("mineSpeed", type.mineSpeed)
                 .put("mineTier", type.mineTier)
                 .put("mineRange", tileOf(type.mineRange))
                 .put("itemCapacity", type.itemCapacity)
                 .put("payloadCapacity", type.payloadCapacity)
                 .put("canBoost", type.canBoost);
+    }
+
+    Jval contentJson(String type, String query, String role, boolean unlockedOnly, int offset, int limit) {
+        String q = query == null ? "" : query.toLowerCase();
+        String roleFilter = role == null ? "" : role.toLowerCase();
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = limit <= 0 ? 0 : Math.min(2000, limit);
+        Jval data = Jval.newObject();
+        Jval counts = Jval.newObject();
+        Jval returned = Jval.newObject();
+        Jval truncated = Jval.newObject();
+        Jval nextOffsets = Jval.newObject();
+        if ("all".equals(type) || "blocks".equals(type)) {
+            Jval blocks = Jval.newArray();
+            int total = 0;
+            for (Block block : Vars.content.blocks()) {
+                if (!matches(block.name, q)) continue;
+                if (!roleFilter.isEmpty() && !roleFilter.equals(blockRoleStatic(block))) continue;
+                if (unlockedOnly && !block.unlockedNowHost()) continue;
+                if (total >= safeOffset && (safeLimit == 0 || blocks.asArray().size < safeLimit)) {
+                    Jval requirements = Jval.newArray();
+                    for (ItemStack stack : block.requirements) {
+                        requirements.add(Jval.newObject()
+                                .put("item", stack.item.name)
+                                .put("amount", stack.amount));
+                    }
+                    blocks.add(Jval.newObject()
+                            .put("name", block.name)
+                            .put("id", block.id)
+                            .put("size", block.size)
+                            .put("health", block.health)
+                            .put("armor", block.armor)
+                            .put("requirements", requirements)
+                            .put("researched", block.unlockedNowHost())
+                            .put("researchCost", researchJson(block))
+                            .put("meta", contentMeta(block))
+                            .put("parameters", blockParameters(block)));
+                }
+                total++;
+            }
+            boolean isTrunc = safeOffset + blocks.asArray().size < total;
+            data.put("blocks", blocks);
+            counts.put("blocks", total);
+            returned.put("blocks", blocks.asArray().size);
+            truncated.put("blocks", isTrunc);
+            nextOffsets.put("blocks", isTrunc ? safeOffset + blocks.asArray().size : -1);
+        }
+        if ("all".equals(type) || "units".equals(type)) {
+            Jval units = Jval.newArray();
+            java.util.HashSet<Integer> seenUnits = new java.util.HashSet<>();
+            int total = 0;
+            for (UnitType unit : Vars.content.units()) {
+                if (!matches(unit.name, q)) continue;
+                if (!seenUnits.add((int) unit.id)) continue;
+                if (unlockedOnly && !unit.unlockedNowHost()) continue;
+                if (total >= safeOffset && (safeLimit == 0 || units.asArray().size < safeLimit)) {
+                    units.add(Jval.newObject()
+                            .put("name", unit.name)
+                            .put("id", unit.id)
+                            .put("health", unit.health)
+                            .put("flying", unit.flying)
+                            .put("playerControllable", unit.playerControllable)
+                            .put("researched", unit.unlockedNowHost())
+                            .put("researchCost", researchJson(unit))
+                            .put("meta", contentMeta(unit))
+                            .put("parameters", unitParameters(unit)));
+                }
+                total++;
+            }
+            boolean isTrunc = safeOffset + units.asArray().size < total;
+            data.put("units", units);
+            counts.put("units", total);
+            returned.put("units", units.asArray().size);
+            truncated.put("units", isTrunc);
+            nextOffsets.put("units", isTrunc ? safeOffset + units.asArray().size : -1);
+        }
+        if ("all".equals(type) || "items".equals(type)) {
+            Jval items = Jval.newArray();
+            int total = 0;
+            for (Item item : Vars.content.items()) {
+                if (!matches(item.name, q)) continue;
+                if (unlockedOnly && !item.unlockedNowHost()) continue;
+                if (total >= safeOffset && (safeLimit == 0 || items.asArray().size < safeLimit)) {
+                    items.add(Jval.newObject().put("name", item.name).put("id", item.id)
+                            .put("meta", contentMeta(item))
+                            .put("parameters", itemParameters(item)));
+                }
+                total++;
+            }
+            boolean isTrunc = safeOffset + items.asArray().size < total;
+            data.put("items", items);
+            counts.put("items", total);
+            returned.put("items", items.asArray().size);
+            truncated.put("items", isTrunc);
+            nextOffsets.put("items", isTrunc ? safeOffset + items.asArray().size : -1);
+        }
+        if ("all".equals(type) || "liquids".equals(type)) {
+            Jval liquids = Jval.newArray();
+            int total = 0;
+            for (Liquid liquid : Vars.content.liquids()) {
+                if (!matches(liquid.name, q)) continue;
+                if (unlockedOnly && !liquid.unlockedNowHost()) continue;
+                if (total >= safeOffset && (safeLimit == 0 || liquids.asArray().size < safeLimit)) {
+                    liquids.add(Jval.newObject().put("name", liquid.name).put("id", liquid.id)
+                            .put("meta", contentMeta(liquid))
+                            .put("parameters", liquidParameters(liquid)));
+                }
+                total++;
+            }
+            boolean isTrunc = safeOffset + liquids.asArray().size < total;
+            data.put("liquids", liquids);
+            counts.put("liquids", total);
+            returned.put("liquids", liquids.asArray().size);
+            truncated.put("liquids", isTrunc);
+            nextOffsets.put("liquids", isTrunc ? safeOffset + liquids.asArray().size : -1);
+        }
+        data.put("counts", counts).put("returned", returned).put("truncated", truncated).put("offset", safeOffset).put("nextOffset", nextOffsets);
+        return data;
+    }
+
+    Jval logicBuildJson(LogicBlock.LogicBuild logic) {
+        Jval links = Jval.newArray();
+        if (logic.links != null) {
+            for (LogicBlock.LogicLink link : logic.links) {
+                if (link == null) continue;
+                links.add(Jval.newObject()
+                        .put("x", link.x)
+                        .put("y", link.y)
+                        .put("name", link.name == null ? "" : link.name)
+                        .put("valid", link.valid));
+            }
+        }
+        return Jval.newObject()
+                .put("code", logic.code == null ? "" : logic.code)
+                .put("links", links);
+    }
+
+    Jval unitFactoryStatusJson(UnitFactory.UnitFactoryBuild factoryBuild) {
+        UnitFactory factory = (UnitFactory) factoryBuild.block;
+        int planIdx = factoryBuild.currentPlan;
+        String unitName = "";
+        float timeTicks = 0f;
+        String blockedReason = "none";
+        if (planIdx < 0 || planIdx >= factory.plans.size) {
+            blockedReason = "no_plan";
+        } else {
+            UnitFactory.UnitPlan plan = factory.plans.get(planIdx);
+            if (plan != null && plan.unit != null) {
+                unitName = plan.unit.name;
+                timeTicks = plan.time;
+                if (factoryBuild.team.data().countType(plan.unit) >= mindustry.entities.Units.getCap(factoryBuild.team)) {
+                    blockedReason = "unit_cap_reached";
+                } else if (plan.requirements != null) {
+                    for (ItemStack stack : plan.requirements) {
+                        if (factoryBuild.items == null || factoryBuild.items.get(stack.item) < stack.amount) {
+                            blockedReason = "missing_items";
+                            break;
+                        }
+                    }
+                }
+                if ("none".equals(blockedReason) && factoryBuild.progress() >= 0.99f) {
+                    blockedReason = "exit_blocked";
+                }
+            }
+        }
+        return Jval.newObject()
+                .put("currentPlan", planIdx)
+                .put("unit", unitName)
+                .put("progress", factoryBuild.progress())
+                .put("timeTicks", timeTicks)
+                .put("blockedReason", blockedReason);
+    }
+
+    Jval commandAiJson(Unit unit) {
+        if (!(unit.controller() instanceof mindustry.ai.types.CommandAI ai)) return null;
+        Jval stances = Jval.newArray();
+        for (UnitStance stance : Vars.content.unitStances()) {
+            if (stance != null && ai.hasStance(stance)) stances.add(stance.name);
+        }
+        Jval targetPos = ai.targetPos == null ? Jval.NULL
+                : Jval.newObject().put("x", tileOf(ai.targetPos.x)).put("y", tileOf(ai.targetPos.y));
+        int targetUnitId = ai.attackTarget instanceof Unit targetUnit ? targetUnit.id : -1;
+        int targetBuildingId = ai.attackTarget instanceof Building targetBuilding ? targetBuilding.id
+                : ai.targetBuild != null ? ai.targetBuild.id : -1;
+        return Jval.newObject()
+                .put("command", ai.command == null ? "" : ai.command.name)
+                .put("targetPos", targetPos)
+                .put("targetUnitId", targetUnitId)
+                .put("targetBuildingId", targetBuildingId)
+                .put("queueLength", ai.commandQueue == null ? 0 : ai.commandQueue.size)
+                .put("stances", stances);
+    }
+
+    Jval unitStatusesJson(Unit unit) {
+        Jval statuses = Jval.newArray();
+        for (mindustry.type.StatusEffect effect : Vars.content.statusEffects()) {
+            if (effect != null && unit.hasEffect(effect)) {
+                statuses.add(effect.name);
+            }
+        }
+        return statuses;
+    }
+
+    String captureBuildingsNdjson() {
+        StringBuilder out = new StringBuilder();
+        for (Building building : Groups.build) {
+            if (building == null || !building.isValid() || !buildingVisible(building)) continue;
+            Jval row = buildingJson(building);
+            if (building.power != null && building.power.graph != null) {
+                row.put("powerNetId", building.power.graph.getID());
+            }
+            if (building instanceof LogicBlock.LogicBuild logic) {
+                row.put("logic", logicBuildJson(logic));
+            }
+            if (building instanceof UnitFactory.UnitFactoryBuild factoryBuild) {
+                row.put("factory", unitFactoryStatusJson(factoryBuild));
+            }
+            out.append(row.toString(Jval.Jformat.plain)).append('\n');
+        }
+        return out.toString();
+    }
+
+    String captureUnitsNdjson() {
+        StringBuilder out = new StringBuilder();
+        for (Unit unit : Groups.unit) {
+            if (unit == null || !unit.isValid() || !unitVisible(unit)) continue;
+            Jval row = Jval.newObject()
+                    .put("id", unit.id)
+                    .put("type", unit.type.name)
+                    .put("team", unit.team.id)
+                    .put("x", tileOf(unit.x))
+                    .put("y", tileOf(unit.y))
+                    .put("health", unit.health)
+                    .put("maxHealth", unit.maxHealth)
+                    .put("dead", unit.dead)
+                    .put("isAI", unit.isAI())
+                    .put("isPlayer", unit.isPlayer())
+                    .put("flying", unit.type.flying)
+                    .put("item", unit.item() == null ? "" : unit.item().name)
+                    .put("itemAmount", unit.stack == null ? 0 : unit.stack.amount)
+                    .put("controller", unit.controller() == null ? "" : unit.controller().getClass().getSimpleName())
+                    .put("unit", unitJson(unit))
+                    .put("statuses", unitStatusesJson(unit))
+                    .put("payloads", payloadJson(unit));
+            Jval aiJson = commandAiJson(unit);
+            if (aiJson != null) row.put("commandAI", aiJson);
+            out.append(row.toString(Jval.Jformat.plain)).append('\n');
+        }
+        return out.toString();
     }
 
     Jval researchJson(UnlockableContent content) {
@@ -2802,11 +3189,41 @@ public class ProbeMod extends Mod {
                 if (parsed == null) throw new ConfigValueException("not_found", "Unknown unit: " + unit.asString());
                 return parsed;
             }
+            if (isPowerNodeLinkToggle(value, building)) {
+                return Point2.pack(value.getInt("x", 0), value.getInt("y", 0));
+            }
             Jval x = value.get("x");
             Jval y = value.get("y");
-            if (x != null && y != null && x.isNumber() && y.isNumber()) return new Point2(x.asInt(), y.asInt());
+            if (x != null && y != null && x.isNumber() && y.isNumber()) {
+                if ((building instanceof ItemBridge.ItemBridgeBuild || building instanceof MassDriver.MassDriverBuild)
+                        || (targetBlock instanceof ItemBridge || targetBlock instanceof MassDriver)) {
+                    if (building != null) {
+                        return new Point2(x.asInt() - building.tileX(), y.asInt() - building.tileY());
+                    }
+                    return new Point2(x.asInt(), y.asInt());
+                }
+                return new Point2(x.asInt(), y.asInt());
+            }
+        }
+        if (value.isArray() && building instanceof PowerNode.PowerNodeBuild) {
+            Point2[] rel = new Point2[value.asArray().size];
+            for (int i = 0; i < value.asArray().size; i++) {
+                Jval entry = value.asArray().get(i);
+                if (entry == null || !entry.isObject() || entry.get("x") == null || entry.get("y") == null) {
+                    throw new ConfigValueException("bad_request", "PowerNode array entries must be {x,y} objects");
+                }
+                rel[i] = new Point2(entry.getInt("x", 0) - building.tileX(), entry.getInt("y", 0) - building.tileY());
+            }
+            return rel;
         }
         throw new ConfigValueException("bad_request", "Unrecognized config value");
+    }
+
+    private static boolean isPowerNodeLinkToggle(Jval value, Building building) {
+        return building instanceof PowerNode.PowerNodeBuild
+                && value != null && value.isObject()
+                && value.get("x") != null && value.get("y") != null
+                && value.get("x").isNumber() && value.get("y").isNumber();
     }
 
     static class ConfigValueException extends RuntimeException {
@@ -2829,6 +3246,26 @@ public class ProbeMod extends Mod {
         }
         if (requested instanceof byte[] a && applied instanceof byte[] b) {
             return Arrays.equals(a, b);
+        }
+        if (building instanceof ItemBridge.ItemBridgeBuild || building instanceof MassDriver.MassDriverBuild) {
+            if (requested == null) {
+                return applied instanceof Integer i ? i == -1 : applied == null;
+            }
+            if (requested instanceof Point2 rel && applied instanceof Point2 appliedRel) {
+                return rel.x == appliedRel.x && rel.y == appliedRel.y;
+            }
+            if (requested instanceof Point2 rel && applied instanceof Integer packed) {
+                return Point2.pack(rel.x + building.tileX(), rel.y + building.tileY()) == packed;
+            }
+        }
+        if (building instanceof PowerNode.PowerNodeBuild && requested instanceof Point2[] reqPoints && applied instanceof Point2[] appPoints) {
+            if (reqPoints.length != appPoints.length) return false;
+            java.util.HashSet<Integer> expected = new java.util.HashSet<>();
+            for (Point2 p : reqPoints) expected.add(Point2.pack(p.x, p.y));
+            for (Point2 p : appPoints) {
+                if (!expected.contains(Point2.pack(p.x, p.y))) return false;
+            }
+            return true;
         }
         if (requested instanceof Point2[] a && applied instanceof Point2[] b) {
             return Arrays.equals(a, b);
@@ -3115,7 +3552,7 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private Jval powerSummary() {
+    private Jval powerSummary(boolean includeBuildings) {
         Jval result = Jval.newArray();
         Team team = assistant != null ? assistant.team : Vars.state.rules.defaultTeam;
         ArrayList<PowerGraph> graphs = new ArrayList<>();
@@ -3126,12 +3563,18 @@ public class ProbeMod extends Mod {
             graphs.add(graph);
             float stored = safeFloat(graph::getBatteryStored);
             float freeCapacity = safeFloat(graph::getBatteryCapacity);
+            float producedPerSecond = safeFloat(graph::getLastPowerProduced) * 60f;
+            float neededPerSecond = safeFloat(graph::getLastPowerNeeded) * 60f;
+            float balancePerSecond = safeFloat(graph::getPowerBalance) * 60f;
             Jval entry = Jval.newObject()
                     .put("team", team.id)
                     .put("id", graph.getID())
-                    .put("produced", safeFloat(graph::getPowerProduced))
-                    .put("needed", safeFloat(graph::getPowerNeeded))
-                    .put("balance", safeFloat(graph::getPowerBalance))
+                    .put("produced", producedPerSecond)
+                    .put("needed", neededPerSecond)
+                    .put("balance", balancePerSecond)
+                    .put("producedPerSecond", producedPerSecond)
+                    .put("neededPerSecond", neededPerSecond)
+                    .put("balancePerSecond", balancePerSecond)
                     .put("stored", stored)
                     .put("freeCapacity", freeCapacity)
                     .put("capacity", stored + freeCapacity);
@@ -3140,17 +3583,27 @@ public class ProbeMod extends Mod {
             } catch (Throwable ignored) {
                 entry.put("satisfaction", -1f);
             }
-            Jval graphBuildings = Jval.newArray();
-            for (Building member : graph.all) {
-                if (member == null || member.team != team) continue;
-                graphBuildings.add(Jval.newObject()
-                        .put("id", member.id)
-                        .put("block", member.block.name)
-                        .put("x", tileOf(member.x))
-                        .put("y", tileOf(member.y)));
-                if (graphBuildings.asArray().size >= 64) break;
+            int buildingCount = 0;
+            if (includeBuildings) {
+                Jval graphBuildings = Jval.newArray();
+                for (Building member : graph.all) {
+                    if (member == null || member.team != team) continue;
+                    buildingCount++;
+                    if (graphBuildings.asArray().size < 64) {
+                        graphBuildings.add(Jval.newObject()
+                                .put("id", member.id)
+                                .put("block", member.block.name)
+                                .put("x", tileOf(member.x))
+                                .put("y", tileOf(member.y)));
+                    }
+                }
+                entry.put("buildings", graphBuildings);
+            } else {
+                for (Building member : graph.all) {
+                    if (member != null && member.team == team) buildingCount++;
+                }
             }
-            entry.put("buildings", graphBuildings).put("buildingCount", graphBuildings.asArray().size);
+            entry.put("buildingCount", buildingCount);
             result.add(entry);
             if (result.asArray().size >= 32) break;
         }
@@ -3208,9 +3661,17 @@ public class ProbeMod extends Mod {
     }
 
     Jval context(int radius, int since, boolean includeEnemies, int maxUnits, int maxBytes) {
+        return context("full", radius, since, includeEnemies, maxUnits, maxBytes);
+    }
+
+    Jval context(String detail, int radius, int since, boolean includeEnemies, int maxUnits, int maxBytes) {
+        boolean isSummary = "summary".equals(detail);
+        boolean isFull = "full".equals(detail);
         Team team = assistant != null ? assistant.team : Vars.state.rules.defaultTeam;
+        Jval objectivesAll = objectivesJson();
         Jval data = Jval.newObject()
                 .put("version", VERSION)
+                .put("detail", detail)
                 .put("tick", Vars.state.tick)
                 .put("timeMs", Time.millis())
                 .put("time", Vars.state.tick / 60.0 * 1000.0)
@@ -3226,22 +3687,6 @@ public class ProbeMod extends Mod {
                 .put("waveSeconds", Vars.state.wavetime / 60f)
                 .put("waveTimer", Vars.state.rules.waveTimer)
                 .put("enemies", Vars.state.enemies)
-                .put("contentCounts", Jval.newObject()
-                        .put("blocks", Vars.content.blocks().size)
-                        .put("units", Vars.content.units().size)
-                        .put("items", Vars.content.items().size)
-                        .put("liquids", Vars.content.liquids().size))
-                .put("logic", Jval.newObject()
-                        .put("time", Vars.state.tick / 60.0 * 1000.0)
-                        .put("tick", Vars.state.tick)
-                        .put("second", Vars.state.tick / 60f)
-                        .put("minute", Vars.state.tick / 3600f)
-                        .put("waveNumber", Vars.state.wave)
-                        .put("waveTime", Vars.state.wavetime / 60f)
-                        .put("mapw", Vars.world.width())
-                        .put("maph", Vars.world.height())
-                        .put("server", Vars.net.server() || !Vars.net.active())
-                        .put("client", Vars.net.client()))
                 .put("team", team.id)
                 .put("teamName", team.name)
                 .put("paused", Vars.state.isPaused())
@@ -3253,11 +3698,43 @@ public class ProbeMod extends Mod {
                 .put("sector", Vars.state.hasSector() ? Vars.state.getSector().name() : "")
                 .put("winWave", Vars.state.rules.winWave)
                 .put("mission", rulesMission())
-                .put("objectives", objectivesJson())
                 .put("tutorial", tutorialStage())
-                .put("rules", rulesJson())
-                .put("power", powerSummary())
+                .put("power", powerSummary(isFull))
                 .put("eventsSince", eventSeq);
+        if (isFull) {
+            data.put("contentCounts", Jval.newObject()
+                            .put("blocks", Vars.content.blocks().size)
+                            .put("units", Vars.content.units().size)
+                            .put("items", Vars.content.items().size)
+                            .put("liquids", Vars.content.liquids().size))
+                    .put("logic", Jval.newObject()
+                            .put("time", Vars.state.tick / 60.0 * 1000.0)
+                            .put("tick", Vars.state.tick)
+                            .put("second", Vars.state.tick / 60f)
+                            .put("minute", Vars.state.tick / 3600f)
+                            .put("waveNumber", Vars.state.wave)
+                            .put("waveTime", Vars.state.wavetime / 60f)
+                            .put("mapw", Vars.world.width())
+                            .put("maph", Vars.world.height())
+                            .put("server", Vars.net.server() || !Vars.net.active())
+                            .put("client", Vars.net.client()));
+        }
+        if (isSummary) {
+            Jval activeObjectives = Jval.newArray();
+            for (Jval obj : objectivesAll.asArray()) {
+                if (!obj.getBool("completed", false) && !obj.getBool("hidden", false)) {
+                    activeObjectives.add(obj);
+                }
+            }
+            data.put("activeObjectives", activeObjectives);
+        } else {
+            Jval rulesObj = rulesJson();
+            if (!isFull) {
+                rulesObj.remove("researched");
+                rulesObj.remove("objectives");
+            }
+            data.put("objectives", objectivesAll).put("rules", rulesObj);
+        }
 
         Jval eventByType = Jval.newObject();
         int eventsPending = 0;
@@ -3301,21 +3778,23 @@ public class ProbeMod extends Mod {
         data.put("assistant", assistantJson);
         data.put("control", controlJson());
 
-        Jval assistantBodies = Jval.newArray();
-        for (Unit candidate : Groups.unit) {
-            if (!(candidate.controller() instanceof ProbeController)) continue;
-            assistantBodies.add(Jval.newObject()
-                    .put("id", candidate.id)
-                    .put("type", candidate.type.name)
-                    .put("team", candidate.team.id)
-                    .put("x", tileOf(candidate.x))
-                    .put("y", tileOf(candidate.y))
-                    .put("health", candidate.health)
-                    .put("dead", candidate.dead)
-                    .put("isHome", !possessing && candidate == homeBody)
-                    .put("controller", candidate.controller().getClass().getSimpleName()));
+        if (!isSummary) {
+            Jval assistantBodies = Jval.newArray();
+            for (Unit candidate : Groups.unit) {
+                if (!(candidate.controller() instanceof ProbeController)) continue;
+                assistantBodies.add(Jval.newObject()
+                        .put("id", candidate.id)
+                        .put("type", candidate.type.name)
+                        .put("team", candidate.team.id)
+                        .put("x", tileOf(candidate.x))
+                        .put("y", tileOf(candidate.y))
+                        .put("health", candidate.health)
+                        .put("dead", candidate.dead)
+                        .put("isHome", !possessing && candidate == homeBody)
+                        .put("controller", candidate.controller().getClass().getSimpleName()));
+            }
+            data.put("assistantBodies", assistantBodies);
         }
-        data.put("assistantBodies", assistantBodies);
 
         Jval resources = Jval.newObject();
         Jval resourceCapacity = Jval.newObject();
@@ -3346,45 +3825,94 @@ public class ProbeMod extends Mod {
                     .put("maxHealth", core.maxHealth)
                     .put("itemCapacity", core.block.itemCapacity)
                     .put("unitType", ((CoreBlock) core.block).unitType.name);
-            Jval coreItems = Jval.newObject();
-            if (core.items != null) {
-                for (Item item : Vars.content.items()) {
-                    int amount = core.items.get(item);
-                    if (amount > 0) coreItems.put(item.name, amount);
+            if (!isSummary) {
+                Jval coreItems = Jval.newObject();
+                if (core.items != null) {
+                    for (Item item : Vars.content.items()) {
+                        int amount = core.items.get(item);
+                        if (amount > 0) coreItems.put(item.name, amount);
+                    }
                 }
+                coreData.put("items", coreItems);
             }
-            coreData.put("items", coreItems);
             cores.add(coreData);
         }
         data.put("cores", cores);
 
         Jval units = Jval.newArray();
         boolean unitsTruncated = false;
-        Seq<Unit> teamUnits = team.data().units;
-        for (int i = 0; i < teamUnits.size; i++) {
-            Unit unit = teamUnits.get(i);
-            if (radius > 0 && assistant != null
-                    && Math.hypot(unit.x - assistant.x, unit.y - assistant.y) > radius * 8f) continue;
-            if (units.asArray().size >= maxUnits) {
-                unitsTruncated = true;
-                break;
+        if (!isSummary) {
+            Seq<Unit> teamUnits = team.data().units;
+            for (int i = 0; i < teamUnits.size; i++) {
+                Unit unit = teamUnits.get(i);
+                if (radius > 0 && assistant != null
+                        && Math.hypot(unit.x - assistant.x, unit.y - assistant.y) > radius * 8f) continue;
+                if (units.asArray().size >= maxUnits) {
+                    unitsTruncated = true;
+                    break;
+                }
+                units.add(Jval.newObject()
+                        .put("id", unit.id)
+                        .put("type", unit.type.name)
+                        .put("team", unit.team.id)
+                        .put("x", tileOf(unit.x))
+                        .put("y", tileOf(unit.y))
+                        .put("health", unit.health)
+                        .put("maxHealth", unit.maxHealth)
+                        .put("dead", unit.dead)
+                        .put("item", unit.item() == null ? "" : unit.item().name)
+                        .put("itemAmount", unit.stack == null ? 0 : unit.stack.amount)
+                        .put("isAI", unit.isAI()));
             }
-            units.add(Jval.newObject()
-                    .put("id", unit.id)
-                    .put("type", unit.type.name)
-                    .put("team", unit.team.id)
-                    .put("x", tileOf(unit.x))
-                    .put("y", tileOf(unit.y))
-                    .put("health", unit.health)
-                    .put("maxHealth", unit.maxHealth)
-                    .put("dead", unit.dead)
-                    .put("item", unit.item() == null ? "" : unit.item().name)
-                    .put("itemAmount", unit.stack == null ? 0 : unit.stack.amount)
-                    .put("isAI", unit.isAI()));
+            data.put("units", units);
+            data.put("unitsTruncated", unitsTruncated);
         }
-        data.put("units", units);
-        data.put("unitsTruncated", unitsTruncated);
         data.put("unitCount", team.data().unitCount);
+        data.put("unitCap", mindustry.entities.Units.getCap(team));
+        Jval unitCountsByType = Jval.newObject();
+        java.util.HashSet<Integer> seenCountTypes = new java.util.HashSet<>();
+        for (UnitType ut : Vars.content.units()) {
+            if (!seenCountTypes.add((int) ut.id)) continue;
+            int count = team.data().countType(ut);
+            if (count > 0) unitCountsByType.put(ut.name, count);
+        }
+        data.put("unitCountsByType", unitCountsByType);
+
+        Jval players = Jval.newArray();
+        for (mindustry.gen.Player player : Groups.player) {
+            if (player == null) continue;
+            Unit pUnit = player.unit();
+            if (player.team() != team && (pUnit == null || !unitVisible(pUnit))) continue;
+            players.add(Jval.newObject()
+                    .put("name", player.name() == null ? "" : player.name())
+                    .put("team", player.team().id)
+                    .put("dead", player.dead())
+                    .put("unitId", pUnit == null ? -1 : pUnit.id)
+                    .put("unitType", pUnit == null ? "" : pUnit.type.name)
+                    .put("x", tileOf(player.x))
+                    .put("y", tileOf(player.y)));
+        }
+        data.put("players", players);
+
+        Jval enemyCores = Jval.newArray();
+        for (mindustry.game.Teams.TeamData teamData : Vars.state.teams.active) {
+            if (teamData == null || teamData.team == team || teamData.team == Team.derelict) continue;
+            for (CoreBuild enemyCore : teamData.cores) {
+                if (enemyCore == null || !enemyCore.isValid() || !buildingVisible(enemyCore)) continue;
+                enemyCores.add(Jval.newObject()
+                        .put("id", enemyCore.id)
+                        .put("team", enemyCore.team.id)
+                        .put("teamName", enemyCore.team.name)
+                        .put("block", enemyCore.block.name)
+                        .put("x", tileOf(enemyCore.x))
+                        .put("y", tileOf(enemyCore.y))
+                        .put("tileX", enemyCore.tile.x)
+                        .put("tileY", enemyCore.tile.y)
+                        .put("health", enemyCore.health)
+                        .put("maxHealth", enemyCore.maxHealth));
+            }
+        }
+        data.put("enemyCores", enemyCores);
         Jval threats = Jval.newArray();
         boolean threatsTruncated = false;
         Jval nearestThreat = null;
@@ -3405,24 +3933,43 @@ public class ProbeMod extends Mod {
                         .put("health", unit.health)
                         .put("maxHealth", unit.maxHealth)
                         .put("dead", unit.dead);
-                threats.add(entry);
                 if (distance < nearestThreatDistance) {
                     nearestThreatDistance = distance;
                     nearestThreat = entry;
                 }
-                if (++threatCount >= 16) {
-                    threatsTruncated = true;
-                    break;
+                if (!isSummary) {
+                    if (threatCount < 16) {
+                        threats.add(entry);
+                        threatCount++;
+                    } else {
+                        threatsTruncated = true;
+                    }
                 }
             }
         }
-        data.put("threats", threats).put("threatsTruncated", threatsTruncated)
-                .put("enemyCount", Vars.state.enemies);
+        if (!isSummary) {
+            data.put("threats", threats).put("threatsTruncated", threatsTruncated);
+        }
+        data.put("enemyCount", Vars.state.enemies);
         if (nearestThreat != null) {
             data.put("nearestThreat", nearestThreat).put("nearestThreatDistance", tileOf((float) nearestThreatDistance));
         }
         int bytes = data.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8).length;
         if (maxBytes > 0) {
+            Jval powerArr = data.get("power");
+            if (bytes > maxBytes && powerArr != null && powerArr.isArray()) {
+                for (Jval graph : powerArr.asArray()) {
+                    if (graph.get("buildings") != null) {
+                        graph.remove("buildings");
+                    }
+                }
+                bytes = data.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8).length;
+            }
+            Jval rulesVal = data.get("rules");
+            if (bytes > maxBytes && rulesVal != null && rulesVal.isObject() && rulesVal.get("researched") != null) {
+                rulesVal.remove("researched");
+                bytes = data.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8).length;
+            }
             while (bytes > maxBytes && units.asArray().size > 0) {
                 units.asArray().remove(units.asArray().size - 1);
                 data.put("units", units);
@@ -3435,7 +3982,7 @@ public class ProbeMod extends Mod {
                 threatsTruncated = true;
                 bytes = data.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8).length;
             }
-            data.put("threatsTruncated", threatsTruncated);
+            if (!isSummary) data.put("threatsTruncated", threatsTruncated);
             data.put("bytesTruncated", bytes > maxBytes);
         }
         data.put("bytes", bytes);
@@ -3485,17 +4032,26 @@ public class ProbeMod extends Mod {
     }
 
     void replyError(Command command, String code, String message) {
-        replyError(command, code, message, null);
+        replyError(command, code, message, null, null, null);
     }
 
     void replyError(Command command, String code, String message, String placeReason) {
-        replyError(command, code, message, placeReason, null);
+        replyError(command, code, message, placeReason, null, null);
     }
 
     void replyError(Command command, String code, String message, String placeReason, Jval placeDetail) {
-        Jval error = Jval.newObject().put("code", code).put("message", message);
+        replyError(command, code, message, placeReason, placeDetail, null);
+    }
+
+    void replyErrorWithDetail(Command command, String code, String message, Jval detail) {
+        replyError(command, code, message, null, null, detail);
+    }
+
+    void replyError(Command command, String code, String message, String placeReason, Jval placeDetail, Jval detail) {
+        Jval error = ErrorCatalog.build(code, message);
         if (placeReason != null) error.put("placeReason", placeReason);
         if (placeDetail != null) error.put("placeDetail", placeDetail);
+        if (detail != null) error.put("detail", detail);
         command.send(Jval.newObject()
                 .put("id", commandId(command))
                 .put("ok", false)
@@ -3779,19 +4335,31 @@ public class ProbeMod extends Mod {
                     .put("dominantItems", drill.dominantItems));
         }
         if (building instanceof ItemBridge.ItemBridgeBuild bridge) {
+            Jval incoming = Jval.newArray();
+            Jval incomingTiles = Jval.newArray();
+            for (int i = 0; i < bridge.incoming.size; i++) {
+                int packed = bridge.incoming.items[i];
+                incoming.add(packed);
+                if (packed != -1) {
+                    Point2 unpacked = Point2.unpack(packed);
+                    incomingTiles.add(Jval.newObject().put("x", unpacked.x).put("y", unpacked.y));
+                }
+            }
             Jval bridgeJson = Jval.newObject()
                     .put("link", bridge.link)
-                    .put("incoming", Jval.newArray())
+                    .put("incoming", incoming)
+                    .put("incomingTiles", incomingTiles)
                     .put("transportTime", building.block instanceof ItemBridge itemBridge ? itemBridge.transportTime : 0f)
                     .put("transportCounter", bridge.transportCounter)
                     .put("warmup", bridge.warmup)
                     .put("moved", bridge.moved)
                     .put("wasMoved", bridge.wasMoved);
-            Jval incoming = Jval.newArray();
-            for (int i = 0; i < bridge.incoming.size; i++) {
-                incoming.add(bridge.incoming.items[i]);
+            if (bridge.link != -1) {
+                Point2 linkPos = Point2.unpack(bridge.link);
+                bridgeJson.put("linkTile", Jval.newObject().put("x", linkPos.x).put("y", linkPos.y));
+            } else {
+                bridgeJson.put("linkTile", Jval.NULL);
             }
-            bridgeJson.put("incoming", incoming);
             if (building.block instanceof BufferedItemBridge buffered) {
                 bridgeJson.put("bufferCapacity", buffered.bufferCapacity)
                         .put("speed", buffered.speed)
@@ -3865,6 +4433,13 @@ public class ProbeMod extends Mod {
         return mapRevision == 0 || tick - lastMapCaptureTick >= 600;
     }
 
+    void refreshMapSnapshotIfStale(long minTicks) {
+        long tick = (long) Vars.state.tick;
+        if (mapRevision == 0 || tick - lastMapCaptureTick >= minTicks) {
+            captureMapSnapshot(tick);
+        }
+    }
+
     void captureMapSnapshot(long tick) {
         int width = Vars.world.width();
         int height = Vars.world.height();
@@ -3876,6 +4451,8 @@ public class ProbeMod extends Mod {
         short[] solids = new short[cells];
         short[] floors = new short[cells];
         short[] overlays = new short[cells];
+        short[] rotations = new short[cells];
+        Arrays.fill(rotations, (short) -1);
         short[] flags = new short[cells];
         short[] constructionTargets = new short[cells];
         for (int y = 0; y < height; y++) {
@@ -3888,8 +4465,8 @@ public class ProbeMod extends Mod {
                 if (!discovered) continue;
                 Item drop = tile.drop();
                 if (drop != null) drops[index] = (short) (drop.id + 1);
-                // raw-v2: preserve the game's floor/overlay/block/build model.
-                // Undiscovered tiles are all zero. Discovered-but-currently-hidden
+                // raw-v2 / raw-v3: preserve the game's floor/overlay/block/build model.
+                // Undiscovered tiles are all zero (rotation=-1). Discovered-but-currently-hidden
                 // tiles expose only the discovered flag, never terrain/layers.
                 int flagBits = 32;
                 if (visible) {
@@ -3897,6 +4474,9 @@ public class ProbeMod extends Mod {
                     overlays[index] = (short) tile.overlay().id;
                     blocks[index] = (short) tile.block().id;
                     teams[index] = (short) tile.team().id;
+                    if (tile.build != null) {
+                        rotations[index] = (short) Math.floorMod(tile.build.rotation, 4);
+                    }
                     if (tile.solid()) flagBits |= 1;
                     if (tile.passable()) flagBits |= 2;
                     if (tile.synthetic()) flagBits |= 4;
@@ -3913,7 +4493,7 @@ public class ProbeMod extends Mod {
         }
         long revision = ++mapRevision;
         MapSnapshot snapshot = new MapSnapshot(revision, width, height, fogActive(), blocks, teams, drops, solids,
-                floors, overlays, flags, constructionTargets);
+                floors, overlays, rotations, flags, constructionTargets);
         synchronized (mapSnapshots) {
             mapSnapshots.put(revision, snapshot);
             while (mapSnapshots.size() > 8) {
@@ -4335,6 +4915,17 @@ public class ProbeMod extends Mod {
                     }
                     break;
                 }
+                String rawOp = parsed.getString("op", "");
+                if ("mcp_meta".equals(rawOp) || "mcp_call".equals(rawOp)
+                        || "mcp_read_resource".equals(rawOp) || "mcp_get_prompt".equals(rawOp)) {
+                    Jval resp = handleRawMcpOp(parsed, rawOp);
+                    synchronized (out) {
+                        out.write(resp.toString(Jval.Jformat.plain));
+                        out.newLine();
+                        out.flush();
+                    }
+                    continue;
+                }
                 queue.add(new Command(parsed, out));
             }
         } catch (IOException error) {
@@ -4454,16 +5045,62 @@ public class ProbeMod extends Mod {
         Item mineItem;
         Tile mineTile;
         int startUnitId;
+        int attackDurationTicks;
+        double attackInRangeStartTick = -1;
 
         Jval toJson() {
             Jval json = Jval.newObject()
                     .put("opId", id)
                     .put("kind", kind)
+                    .put("async", true)
                     .put("status", status)
                     .put("progress", progress);
             if (data != null) json.put("data", data);
             return json;
         }
+    }
+
+    private Jval handleRawMcpOp(Jval parsed, String rawOp) {
+        Jval id = parsed.get("id") == null ? Jval.valueOf(0) : parsed.get("id");
+        if (requireAuth && !HttpResponses.constantTimeEquals(token, parsed.getString("token", ""))) {
+            return Jval.newObject().put("id", id).put("ok", false)
+                    .put("error", ErrorCatalog.build("unauthorized", "Missing or invalid probe token"));
+        }
+        if ("mcp_meta".equals(rawOp)) {
+            return Jval.newObject().put("id", id).put("ok", true).put("data", sessionApi.mcpMetaJson());
+        }
+        if ("mcp_read_resource".equals(rawOp)) {
+            String uri = parsed.getString("uri", "");
+            Jval content = sessionApi.readMcpResource(uri);
+            if (content == null) {
+                return Jval.newObject().put("id", id).put("ok", false)
+                        .put("error", ErrorCatalog.build("not_found", "Unknown resource: " + uri));
+            }
+            return Jval.newObject().put("id", id).put("ok", true)
+                    .put("data", Jval.newObject().put("contents", Jval.newArray().add(content)));
+        }
+        if ("mcp_get_prompt".equals(rawOp)) {
+            String name = parsed.getString("name", "");
+            Jval prompt = sessionApi.getMcpPrompt(name);
+            if (prompt == null) {
+                return Jval.newObject().put("id", id).put("ok", false)
+                        .put("error", ErrorCatalog.build("not_found", "Unknown prompt: " + name));
+            }
+            return Jval.newObject().put("id", id).put("ok", true).put("data", prompt);
+        }
+        // mcp_call runs on the socket client thread so it never deadlocks the game thread.
+        String toolName = parsed.getString("name", "");
+        Jval arguments = parsed.get("arguments");
+        if (requireWriter && !OpRegistry.isReadOnly(toolName)) {
+            String supplied = parsed.getString("writerToken", "");
+            if (writerToken.isEmpty() || !HttpResponses.constantTimeEquals(writerToken, supplied)
+                    || System.currentTimeMillis() >= writerExpires) {
+                return Jval.newObject().put("id", id).put("ok", false)
+                        .put("error", ErrorCatalog.build("writer_required", "A writer lease is required for this operation"));
+            }
+        }
+        Jval result = sessionApi.executeMcpToolCall(toolName, arguments, "raw-socket");
+        return Jval.newObject().put("id", id).put("ok", true).put("data", result);
     }
 
     static final class IdleController implements UnitController {

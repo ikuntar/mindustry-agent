@@ -12,6 +12,14 @@ final class MetaActions {
         this.mod = mod;
     }
 
+    void handleSetGamePaused(ProbeMod.Command command, Jval request, String op) {
+        if (request.get("paused") == null || !request.get("paused").isBoolean()) {
+            mod.replyError(command, "bad_request", "set_game_paused requires boolean paused");
+            return;
+        }
+        handlePauseResume(command, request, request.getBool("paused", false) ? "pause" : "resume");
+    }
+
     void handlePauseResume(ProbeMod.Command command, Jval request, String op) {
         boolean wantPaused = "pause".equals(op);
         if (!Vars.state.isGame()) {

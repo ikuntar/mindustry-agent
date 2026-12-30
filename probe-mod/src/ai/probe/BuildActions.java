@@ -19,7 +19,10 @@ import mindustry.world.Build;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.distribution.MassDriver;
+import mindustry.world.blocks.logic.LogicBlock;
 import mindustry.world.blocks.power.PowerNode;
+import arc.struct.Seq;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,8 +62,11 @@ final class BuildActions {
         }
         double transferDistance = Math.hypot(building.x - mod.assistant.x, building.y - mod.assistant.y);
         if (transferDistance > Vars.itemTransferRange) {
-            mod.replyError(command, "out_of_range", "Target building is outside itemTransferRange (distance "
-                    + Math.round(transferDistance) + ", max " + Math.round(Vars.itemTransferRange) + ")");
+            float distTiles = ProbeMod.tileOf((float) transferDistance);
+            float maxTiles = ProbeMod.tileOf(Vars.itemTransferRange);
+            mod.replyErrorWithDetail(command, "out_of_range",
+                    String.format("Target building is outside transfer range (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                    Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
             return;
         }
         Item item = Vars.content.item(request.getString("item", ""));
@@ -131,6 +137,87 @@ final class BuildActions {
             mod.replyError(command, "not_configurable", "Target block is not configurable");
             return;
         }
+        if (building instanceof LogicBlock.LogicBuild logic && request.get("links") != null) {
+            if (!request.get("links").isObject()) {
+                mod.replyError(command, "bad_request", "links must be an object with add/remove/set arrays");
+                return;
+            }
+            Jval linksObj = request.get("links");
+            Seq<LogicBlock.LogicLink> nextLinks = new Seq<>();
+            if (linksObj.get("set") != null) {
+                if (!linksObj.get("set").isArray()) {
+                    mod.replyError(command, "bad_request", "links.set must be an array of {x,y}");
+                    return;
+                }
+                for (Jval entry : linksObj.get("set").asArray()) {
+                    LogicBlock.LogicLink link = resolveLogicLink(logic, entry);
+                    if (link == null) {
+                        mod.replyError(command, "bad_target", "Invalid or out-of-range logic link target");
+                        return;
+                    }
+                    nextLinks.add(link);
+                }
+            } else {
+                if (logic.links != null) {
+                    for (LogicBlock.LogicLink existing : logic.links) {
+                        if (existing != null) nextLinks.add(existing.copy());
+                    }
+                }
+                if (linksObj.get("remove") != null) {
+                    if (!linksObj.get("remove").isArray()) {
+                        mod.replyError(command, "bad_request", "links.remove must be an array of {x,y}");
+                        return;
+                    }
+                    for (Jval entry : linksObj.get("remove").asArray()) {
+                        int rx = entry.getInt("x", Integer.MIN_VALUE);
+                        int ry = entry.getInt("y", Integer.MIN_VALUE);
+                        nextLinks.removeAll(l -> l.x == rx && l.y == ry);
+                    }
+                }
+                if (linksObj.get("add") != null) {
+                    if (!linksObj.get("add").isArray()) {
+                        mod.replyError(command, "bad_request", "links.add must be an array of {x,y}");
+                        return;
+                    }
+                    for (Jval entry : linksObj.get("add").asArray()) {
+                        LogicBlock.LogicLink link = resolveLogicLink(logic, entry);
+                        if (link == null) {
+                            mod.replyError(command, "bad_target", "Invalid or out-of-range logic link target");
+                            return;
+                        }
+                        boolean exists = false;
+                        for (LogicBlock.LogicLink cur : nextLinks) {
+                            if (cur.x == link.x && cur.y == link.y) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) nextLinks.add(link);
+                    }
+                }
+            }
+            String nextCode = logic.code == null ? "" : logic.code;
+            Jval valueArg = request.get("value");
+            if (valueArg != null && !valueArg.isNull()) {
+                if (valueArg.isString()) nextCode = valueArg.asString();
+                else if (valueArg.isObject() && valueArg.get("code") != null && valueArg.get("code").isString()) {
+                    nextCode = valueArg.get("code").asString();
+                }
+            }
+            Seq<LogicBlock.LogicLink> relative = new Seq<>();
+            for (LogicBlock.LogicLink link : nextLinks) {
+                relative.add(new LogicBlock.LogicLink(link.x - logic.tileX(), link.y - logic.tileY(), link.name, link.valid));
+            }
+            byte[] compressed = LogicBlock.compress(nextCode, relative);
+            logic.configured(mod.assistant, compressed);
+            mod.reply(command, Jval.newObject()
+                    .put("block", building.block.name)
+                    .put("x", building.tileX())
+                    .put("y", building.tileY())
+                    .put("config", mod.jsonConfig(building.config()))
+                    .put("logic", mod.logicBuildJson(logic)));
+            return;
+        }
         Object value;
         try {
             value = mod.configValue(request.get("value"), building.block, building);
@@ -163,11 +250,73 @@ final class BuildActions {
             mod.replyError(command, "configure_rejected", "Building did not apply the requested config");
             return;
         }
-        mod.reply(command, Jval.newObject()
+        Jval reply = Jval.newObject()
                 .put("block", building.block.name)
                 .put("x", building.tileX())
                 .put("y", building.tileY())
-                .put("config", mod.jsonConfig(applied)));
+                .put("config", mod.jsonConfig(applied));
+        if (building instanceof LogicBlock.LogicBuild logic) {
+            reply.put("logic", mod.logicBuildJson(logic));
+        }
+        if (building instanceof ItemBridge.ItemBridgeBuild bridge) {
+            if (bridge.link != -1) {
+                Point2 p = Point2.unpack(bridge.link);
+                reply.put("linkTile", Jval.newObject().put("x", p.x).put("y", p.y));
+            } else {
+                reply.put("linkTile", Jval.NULL);
+            }
+        }
+        if (building instanceof MassDriver.MassDriverBuild driver) {
+            if (driver.link != -1) {
+                Point2 p = Point2.unpack(driver.link);
+                reply.put("linkTile", Jval.newObject().put("x", p.x).put("y", p.y));
+            } else {
+                reply.put("linkTile", Jval.NULL);
+            }
+        }
+        mod.reply(command, reply);
+    }
+
+    private LogicBlock.LogicLink resolveLogicLink(LogicBlock.LogicBuild logic, Jval entry) {
+        if (entry == null || !entry.isObject() || entry.get("x") == null || entry.get("y") == null) return null;
+        int tx = entry.getInt("x", Integer.MIN_VALUE);
+        int ty = entry.getInt("y", Integer.MIN_VALUE);
+        if (!Vars.world.tiles.in(tx, ty)) return null;
+        Tile tile = Vars.world.tile(tx, ty);
+        if (tile == null || tile.build == null || !logic.validLink(tile.build)) return null;
+        String name = entry.getString("name", "");
+        if (name.isEmpty()) name = logic.findLinkName(tile.build.block);
+        return new LogicBlock.LogicLink(tile.build.tileX(), tile.build.tileY(), name, true);
+    }
+
+    void handleBuildQueue(ProbeMod.Command command, Jval request, String op) {
+        String action = request.getString("action", "get");
+        if ("get".equals(action)) {
+            if (mod.assistant == null) {
+                mod.replyError(command, "no_assistant", "Assistant is not spawned");
+                return;
+            }
+            mod.reply(command, mod.buildQueueJson());
+            return;
+        }
+        if ("pause".equals(action) || "resume".equals(action)) {
+            handlePauseQueueResumeQueue(command, request, "pause".equals(action) ? "pause_queue" : "resume_queue");
+            return;
+        }
+        if ("clear".equals(action)) {
+            handleClearQueue(command, request, "clear_queue");
+            return;
+        }
+        mod.replyError(command, "bad_request", "build_queue action must be get, pause, resume, or clear");
+    }
+
+    void handleTransferItems(ProbeMod.Command command, Jval request, String op) {
+        String direction = request.getString("direction", "");
+        if (!"withdraw".equals(direction) && !"deposit".equals(direction)) {
+            mod.replyError(command, "bad_request", "transfer_items direction must be withdraw or deposit");
+            return;
+        }
+        handleWithdrawDeposit(command, request, direction);
     }
 
     void handlePauseQueueResumeQueue(ProbeMod.Command command, Jval request, String op) {
@@ -231,7 +380,7 @@ final class BuildActions {
 
     void handleResearch(ProbeMod.Command command, Jval request, String op) {
         if (!requireLiveAssistant(command)) return;
-        String name = request.getString("content", request.getString("block", request.getString("unit", "")));
+        String name = request.getString("content", "");
         UnlockableContent content = mod.findResearchable(name);
         if (content == null) {
             mod.replyError(command, "not_researchable", "Unknown or non-researchable content: " + name);
@@ -434,8 +583,13 @@ final class BuildActions {
             return;
         }
         float range = ProbeMod.healRange(mod.assistant);
-        if (Math.hypot(building.x - mod.assistant.x, building.y - mod.assistant.y) > range) {
-            mod.replyError(command, "out_of_range", "Target building is outside healing weapon range");
+        double repairDistance = Math.hypot(building.x - mod.assistant.x, building.y - mod.assistant.y);
+        if (repairDistance > range) {
+            float distTiles = ProbeMod.tileOf((float) repairDistance);
+            float maxTiles = ProbeMod.tileOf(range);
+            mod.replyErrorWithDetail(command, "out_of_range",
+                    String.format("Target building is outside healing weapon range (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                    Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
             return;
         }
         mod.supersedeOps("move", "attack", "follow", "repair");
@@ -521,8 +675,13 @@ final class BuildActions {
                     targetTile == null ? null : mod.placementDetail(targetTile, block, team));
             return;
         }
-        if (Math.hypot(x * 8f + block.offset - mod.assistant.x, y * 8f + block.offset - mod.assistant.y) > mod.assistant.type.buildRange) {
-            mod.replyError(command, "out_of_range", "Target tile is outside buildRange");
+        double buildDistance = Math.hypot(x * 8f + block.offset - mod.assistant.x, y * 8f + block.offset - mod.assistant.y);
+        if (buildDistance > mod.assistant.type.buildRange) {
+            float distTiles = ProbeMod.tileOf((float) buildDistance);
+            float maxTiles = ProbeMod.tileOf(mod.assistant.type.buildRange);
+            mod.replyErrorWithDetail(command, "out_of_range",
+                    String.format("Target tile is outside buildRange (distance %.2f tiles, max %.2f tiles)", distTiles, maxTiles),
+                    Jval.newObject().put("distanceTiles", distTiles).put("maxRangeTiles", maxTiles));
             return;
         }
         if (!mod.assistant.canBuild()) {

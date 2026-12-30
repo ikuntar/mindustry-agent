@@ -77,15 +77,62 @@ final class DataPlane {
             String path = exchange.getRequestURI().getPath();
             String rawQuery = exchange.getRequestURI().getRawQuery();
             String format = queryParam(rawQuery, "format");
+            boolean refresh = "1".equals(queryParam(rawQuery, "refresh")) || "true".equalsIgnoreCase(queryParam(rawQuery, "refresh"));
+            boolean rawV3 = "raw-v3".equals(format) || "v3".equals(format);
             boolean rawV2 = "raw-v2".equals(format) || "v2".equals(format);
             if (!path.startsWith("/data/")) {
                 HttpResponses.sendText(exchange, 404, "not found", "text/plain", false);
                 return;
             }
             String[] parts = path.substring("/data/".length()).split("/");
+            if (parts.length == 1 && "content".equals(parts[0])) {
+                String body;
+                try {
+                    body = mod.runOnGameThread(() -> mod.contentJson("all", "", "", false, 0, 0).toString(Jval.Jformat.plain));
+                } catch (Throwable error) {
+                    HttpResponses.sendText(exchange, 503, "content_unavailable", "text/plain", false);
+                    return;
+                }
+                String tag = "\"content-" + mod.worldEpoch + "-" + ProbeMod.VERSION + "\"";
+                HttpResponses.sendBytes(exchange, 200, body.getBytes(StandardCharsets.UTF_8), "application/json", tag, method.equals("HEAD"), false);
+                return;
+            }
+            if (parts.length >= 1 && "buildings".equals(parts[0])) {
+                String body;
+                try {
+                    body = mod.runOnGameThread(mod::captureBuildingsNdjson);
+                } catch (Throwable error) {
+                    HttpResponses.sendText(exchange, 503, "buildings_unavailable", "text/plain", false);
+                    return;
+                }
+                String tag = "\"buildings-" + mod.worldEpoch + "-" + mod.lastUpdateTick + "\"";
+                HttpResponses.sendBytes(exchange, 200, body.getBytes(StandardCharsets.UTF_8), "application/x-ndjson", tag, method.equals("HEAD"), false);
+                return;
+            }
+            if (parts.length >= 1 && "units".equals(parts[0])) {
+                String body;
+                try {
+                    body = mod.runOnGameThread(mod::captureUnitsNdjson);
+                } catch (Throwable error) {
+                    HttpResponses.sendText(exchange, 503, "units_unavailable", "text/plain", false);
+                    return;
+                }
+                String tag = "\"units-" + mod.worldEpoch + "-" + mod.lastUpdateTick + "\"";
+                HttpResponses.sendBytes(exchange, 200, body.getBytes(StandardCharsets.UTF_8), "application/x-ndjson", tag, method.equals("HEAD"), false);
+                return;
+            }
             if (parts.length < 2) {
                 HttpResponses.sendText(exchange, 404, "not found", "text/plain", false);
                 return;
+            }
+            if (refresh && ("manifest".equals(parts[0]) || "map".equals(parts[0]))) {
+                try {
+                    mod.runOnGameThread(() -> {
+                        mod.refreshMapSnapshotIfStale(10L);
+                        return null;
+                    });
+                } catch (Throwable ignored) {
+                }
             }
             long revision;
             try {
@@ -104,8 +151,12 @@ final class DataPlane {
                     HttpResponses.sendText(exchange, 410, "ref_expired", "text/plain", false);
                     return;
                 }
-                Jval manifest = rawV2 ? snapshot.manifestV2(dataBase) : snapshot.manifest(dataBase);
-                String tag = rawV2 ? "\"map-v2-" + revision + "\"" : "\"map-" + revision + "\"";
+                Jval manifest = rawV3 ? snapshot.manifestV3(dataBase)
+                        : rawV2 ? snapshot.manifestV2(dataBase)
+                        : snapshot.manifest(dataBase);
+                String tag = rawV3 ? "\"map-v3-" + revision + "\""
+                        : rawV2 ? "\"map-v2-" + revision + "\""
+                        : "\"map-" + revision + "\"";
                 HttpResponses.sendBytes(exchange, 200, manifest.toString(Jval.Jformat.plain).getBytes(StandardCharsets.UTF_8), "application/json", tag, method.equals("HEAD"));
                 return;
             }
@@ -118,18 +169,26 @@ final class DataPlane {
                 byte[] body;
                 String etag;
                 if (parts.length == 2) {
-                    body = rawV2 ? snapshot.toBytesV2() : snapshot.toBytes();
-                    etag = rawV2 ? "\"map-v2-" + revision + "\"" : "\"map-" + revision + "\"";
+                    body = rawV3 ? snapshot.toBytesV3()
+                            : rawV2 ? snapshot.toBytesV2()
+                            : snapshot.toBytes();
+                    etag = rawV3 ? "\"map-v3-" + revision + "\""
+                            : rawV2 ? "\"map-v2-" + revision + "\""
+                            : "\"map-" + revision + "\"";
                 } else if (parts.length == 5 && "chunk".equals(parts[2])) {
                     try {
                         int cx = Integer.parseInt(parts[3]);
                         int cy = Integer.parseInt(parts[4]);
-                        body = rawV2 ? snapshot.chunkBytesV2(cx, cy) : snapshot.chunkBytes(cx, cy);
+                        body = rawV3 ? snapshot.chunkBytesV3(cx, cy)
+                                : rawV2 ? snapshot.chunkBytesV2(cx, cy)
+                                : snapshot.chunkBytes(cx, cy);
                         if (body == null) {
                             HttpResponses.sendText(exchange, 404, "chunk out of range", "text/plain", false);
                             return;
                         }
-                        etag = rawV2
+                        etag = rawV3
+                                ? "\"map-v3-" + revision + "-chunk-" + cx + "-" + cy + "\""
+                                : rawV2
                                 ? "\"map-v2-" + revision + "-chunk-" + cx + "-" + cy + "\""
                                 : "\"map-" + revision + "-chunk-" + cx + "-" + cy + "\"";
                     } catch (NumberFormatException error) {
