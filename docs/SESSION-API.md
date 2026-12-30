@@ -1,6 +1,6 @@
 # 单 Mod + 会话 API（v2，32 工具契约）
 
-状态：2026-12-30，Mindustry v160.8 / `mindustry-agent` 0.7.2。
+状态：2026-12-30，Mindustry v160.8 / `mindustry-agent` 0.8.0。
 本版是 **Clean Break**：MCP 与 REST `/actions` 只暴露 32 个 v2 工具名，**不保留旧工具名别名**。
 单一事实来源是 `probe-mod/src/ai/probe/OpRegistry.java`（工具、Schema、注解、资源、执行入口）
 和 `probe-mod/src/ai/probe/ErrorCatalog.java`（错误分类）。
@@ -80,7 +80,7 @@ auth: Bearer token
   "dataTokenExpires": 1700000000000,
   "apiVersion": 1,
   "promptVersion": 1,
-  "modVersion": "0.7.2",
+  "modVersion": "0.8.0",
   "guideVersion": 3,
   "guideTopics": ["build", "economy"],
   "guideBytes": 12345,

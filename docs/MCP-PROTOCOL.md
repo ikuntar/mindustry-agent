@@ -1,6 +1,6 @@
 # MCP 工具协议（v2，32 工具）
 
-状态：2026-12-30，`mindustry-agent` 0.7.2 / Mindustry v160.8。
+状态：2026-12-30，`mindustry-agent` 0.8.0 / Mindustry v160.8。
 适用范围：Mod 内置 `POST/DELETE /mcp`（Streamable HTTP 子集）与 Node `mcp-server/`
 （真实游戏模式下是薄 stdio 代理，离线测试用 `MockGameAdapter`）。
 

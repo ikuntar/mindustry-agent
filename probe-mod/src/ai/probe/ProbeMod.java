@@ -168,7 +168,7 @@ public class ProbeMod extends Mod {
     static final boolean EXPOSE_SESSION = "1".equals(System.getenv("PROBE_EXPOSE_SESSION"));
     private static final boolean DEBUG_OPS = "1".equals(System.getenv("PROBE_ENABLE_DEBUG_OPS"));
     static final int PROTOCOL_VERSION = 1;
-    static final String VERSION = "0.7.2";
+    static final String VERSION = "0.8.0";
     static final int GUIDE_VERSION = 3;
     // Unit.flag is persisted in saves; identify assistant home bodies across save/load.
     private static final double ASSISTANT_FLAG = 0x5A1D0C0FFEEL;

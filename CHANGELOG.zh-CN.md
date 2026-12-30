@@ -2,6 +2,18 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.8.0
+
+- 破坏性变更：会话 API 与 MCP 工具面收敛为 32 个 v2 工具（16 读 / 7 异步写 / 9 同步写），不保留旧名别名。`get_area`、`get_spawns`、`query_area`、`withdraw`/`deposit` 等旧名移除，迁移表见 `docs/SESSION-API.md`。
+- 新增 `ErrorCatalog`：所有失败统一返回 `{code, message, category, retryable, detail?, hint?}`，并保留有意义的 HTTP 状态码。
+- 统一口径：坐标/距离/半径/射程用 tile，功率/流量/产出用每秒，旋转逆时针 `0..3`，建筑连线坐标为绝对 tile `{x,y}`。
+- 新增 `POST/DELETE /mcp`（Streamable HTTP 子集）：协议协商（`2024-11-05` / `2025-03-26`）、`tools/list` 注解、`tools/call`、4 个按需 `mindustry://` 资源、3 个 prompt，`initialize.instructions` 压缩到 1.5 KB 以内。
+- 新增写工具 `idempotencyKey`、异步写可选 `waitMs`、显式 `async:true/false` 返回契约；`get_action_status` 取代旧结果/日志工具。
+- 数据面：`raw-v3` 地图快照（`MND3`/`MNC3`，7 层含 rotation/flags/construction target，`floorMeta`/`blockMeta` 字典，`?refresh=1`），新增 `/data/buildings/latest`、`/data/units/latest`、`/data/content`；`mindustry_data` 支持 MND1/MND2/MND3 解码。
+- `get_context` 的 `detail` 真正分级（`summary`/`normal`/`full`），补充玩家、单位人口上限、敌方核心与每秒电力网络。
+- 新增或合并工具：`get_wave_info`、`find_resources`、`list_buildings`、`get_tiles`（`tiles`/`dense`/`grid`）、`scan_entities`、`get_config_schema`、`get_flow`、`get_action_status`、`build_queue`、`transfer_items`、`unit_ability`、`control`、`set_game_paused`。
+- `mcp-server` 改为 mod 的薄 stdio 代理（`POST /mcp` 或 raw-socket `mcp_*`）；`MockGameAdapter` 仅用于离线协议测试，并对齐同一份 32 工具。
+
 ## 0.7.2
 
 - 修复 session/probe 响应把客户端 `id`（如 `"f0"`）按整数解析导致 `NumberFormatException` 并闪退；现在原样回显 JSON id。

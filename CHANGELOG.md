@@ -2,6 +2,18 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.8.0
+
+- Breaking: the session API and MCP tool surface is a clean break with 32 v2 tools (16 read, 7 async write, 9 sync write) and no legacy aliases. Old names such as `get_area`, `get_spawns`, `query_area`, and `withdraw`/`deposit` are removed; `docs/SESSION-API.md` has the migration table.
+- Added `ErrorCatalog`: every failure returns `{code, message, category, retryable, detail?, hint?}` with meaningful HTTP status codes.
+- Unified units: coordinates/ranges/radii are tiles, power/flow/production are per second, rotation is counter-clockwise `0..3`, and building links are absolute tile `{x,y}`.
+- Added `POST/DELETE /mcp` (Streamable HTTP subset): protocol negotiation (`2024-11-05` / `2025-03-26`), `tools/list` annotations, `tools/call`, four on-demand `mindustry://` resources, three prompts, and `initialize.instructions` under 1.5 KB.
+- Added write-only `idempotencyKey`, optional `waitMs` on async writes, and explicit `async:true/false` response shapes; `get_action_status` replaces the old result/log tools.
+- Data plane: `raw-v3` map snapshots (`MND3`/`MNC3`, 7 layers including rotation/flags/construction target, `floorMeta`/`blockMeta` dictionaries, `?refresh=1`), plus `/data/buildings/latest`, `/data/units/latest`, and `/data/content`; `mindustry_data` decodes MND1/MND2/MND3.
+- `get_context` detail levels are now distinct (`summary`/`normal`/`full`) and include players, unit cap, enemy cores, and per-second power networks.
+- New or merged tools: `get_wave_info`, `find_resources`, `list_buildings`, `get_tiles` (`tiles`/`dense`/`grid`), `scan_entities`, `get_config_schema`, `get_flow`, `get_action_status`, `build_queue`, `transfer_items`, `unit_ability`, `control`, `set_game_paused`.
+- `mcp-server` is now a thin stdio proxy to the mod (`POST /mcp` or raw-socket `mcp_*`); `MockGameAdapter` remains for offline protocol tests and is aligned to the same 32 tools.
+
 ## 0.7.2
 
 - Fixed a crash where a client-supplied string command id (e.g. `"f0"`) was parsed as an integer in session/probe replies; the original JSON id is now echoed verbatim.

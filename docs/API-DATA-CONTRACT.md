@@ -1,6 +1,6 @@
 # API 数据契约（v2 实体、字段、错误与数据面）
 
-状态：2026-12-30，Mindustry v160.8 / Mindustry Agent 0.7.2。
+状态：2026-12-30，Mindustry v160.8 / Mindustry Agent 0.8.0。
 用途：给 harness 和 LLM 一个**字段级**参考；实际字段随版本可能增加，客户端按字段名读取，
 不要把 JSON 顺序、数组长度或未列出字段当作稳定契约。工具/Schema/注解的唯一事实来源是
 `probe-mod/src/ai/probe/OpRegistry.java`；错误分类来源是 `ErrorCatalog.java`。
