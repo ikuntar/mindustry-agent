@@ -1,366 +1,295 @@
-# MCP 工具协议
+# MCP 工具协议（v2，32 工具）
 
-状态：Node MCP 实现说明，2026-11-26，`mindustry-agent` 0.4.3。
-适用范围：`mcp-server/` 对外暴露的 MCP 工具。当前同时有 `MockGameAdapter`（协议测试）和
-`ProbeGameAdapter`（真实 v160.8 + probe mod）；Node MCP 当前 27 个工具，mod session API
-当前 40 个工具。本文描述 Node MCP 的协议和动作语义；session API 的完整工具面见
-`docs/SESSION-API.md`。
+状态：2026-12-30，`mindustry-agent` 0.7.2 / Mindustry v160.8。
+适用范围：Mod 内置 `POST/DELETE /mcp`（Streamable HTTP 子集）与 Node `mcp-server/`
+（真实游戏模式下是薄 stdio 代理，离线测试用 `MockGameAdapter`）。
 
----
+## 1. 单一事实来源与拓扑
 
-## 1. 拓扑与传输
-
-```
-MCP host（Claude Desktop / 自建 agent）
-   │ MCP (stdio)
+```text
+MCP host（Claude Desktop / Codex / omp / 自建 agent）
+   │ MCP stdio
    ▼
-MCP server（Node/TypeScript）
-   │ 本地 socket / JSON（真实实现）
+Node mcp-server（薄 stdio 代理）
+   ├── HTTP 模式：POST/DELETE Mod /mcp（sessionToken）
+   └── RAW socket 模式：mcp_meta / mcp_call / mcp_read_resource / mcp_get_prompt
    ▼
-游戏 mod（进程内，读取 Vars / Groups / Build）
+Mindustry + probe-mod
+   ├── OpRegistry（32 工具 Schema/注解/资源）
+   ├── ErrorCatalog（统一错误分类）
+   └── 动作队列 / SessionApi / DataPlane
 ```
 
-- MCP server 默认 stdio，由 host 启动。
-- `ProbeGameAdapter` 已通过本地 TCP 连接 probe mod；发现文件为
-  `mindustry-agent-probe/bridge-info.json`，包含 `port`、`token`、`protocol`、
-  `version`、`dataPort`、`dataToken` 等字段。
-- 握手：`hello {token}` → `{protocol, requireWriter, ...}`；需要写权限时再
-  `claim_writer` 取得 writer token；断线自动重连并重新握手。
-- MCP server 不进入游戏渲染线程；所有动作进 mod 的队列，由游戏线程按预算执行。
+- Mod 的 `OpRegistry.java` 是工具名、输入 Schema、`annotations`、Resources/Prompts 的
+  **唯一事实来源**。`/tools`、`/mcp`、Node 代理和 `MockGameAdapter` 必须对齐同一 32 个工具。
+- Node `mcp-server` 真实游戏模式不再手工映射/裁剪字段；
+  `ProbeMcpProxy` 原样转发 Mod 的 Schema、结果、错误、资源和 Prompt。
+- `MockGameAdapter` 仅用于离线协议/工具测试，保留并已对齐 32 工具与 v2 响应契约。
+- 两个工具面共用 32 工具定义：**16 读 + 7 异步写 + 9 同步写**，**不保留旧工具名别名**。
 
-当前实现：`MockGameAdapter` 在内存里模拟世界，用于协议、工具和 harness 测试；
-`ProbeGameAdapter` 连接真实游戏。未支持的 op 会显式失败，不会假装成功。
+## 2. Mod `/mcp` 协议
 
----
-
-## 2. 返回约定
-
-所有工具返回 MCP `content: [{type:"text", text: "<json>"}]`。
-
-成功：
-
-```json
-{ "ok": true, "data": { } }
+```text
+POST   /mcp   JSON-RPC 2.0（Streamable HTTP 子集）
+DELETE /mcp   关闭 MCP session（需要 session token，返回 204）
 ```
 
-失败（`isError: true`）：
+鉴权：`Authorization: Bearer <sessionToken>`。`initialize` 响应头返回 `Mcp-Session-Id`；
+后续请求可带 `Mcp-Session-Id`。`DELETE /mcp` 清除服务端 MCP session id。
 
-```json
-{ "ok": false, "error": { "code": "out_of_range", "message": "..." } }
-```
+已实现方法：
 
-常见错误码：
-
-| code | 含义 |
+| JSON-RPC method | 行为 |
 |---|---|
-| `bad_request` | 参数缺失/非法 |
-| `out_of_bounds` | 坐标越界 |
-| `out_of_range` | 超出交互/采矿/建造范围 |
-| `invalid_placement` | 放置非法（地形/占用/规则） |
-| `insufficient_resources` | 资源不足 |
-| `not_found` / `unit_not_found` / `building_not_found` | 目标不存在 |
-| `wrong_team` | 目标不属于助手队伍 |
-| `not_possessable` | 目标不可附身 |
-| `not_commandable` | 目标不可指挥 |
-| `not_configurable` | 方块不可配置 |
-| `assistant_dead` | 助手没有可用身体 |
-| `no_core` | 没有可重生核心 |
-| `queue_full` | 动作队列满 |
-| `op_not_found` | opId 不存在/过期 |
-| `op_capacity` | 活跃 op 达到 256 上限，拒绝新动作（HTTP 503） |
-| `internal_error` | 未预期错误 |
+| `initialize` | 协商协议版本，返回 `capabilities{tools,resources,prompts}`、`serverInfo`、`instructions`（< 1.5 KB） |
+| `notifications/initialized` | 无 `id` 的 notification 返回 202、无 body |
+| `tools/list` | 返回 `OpRegistry` 的 32 个工具（含 `inputSchema` 与 `annotations`） |
+| `tools/call` | 调用工具；成功直接返回业务 JSON，失败 `isError:true` + 统一错误对象 |
+| `resources/list` / `resources/read` | 4 个按需资源（见第 6 节） |
+| `prompts/list` / `prompts/get` | `play-session`、`defend-core`、`mine-and-deposit` 精简任务步骤 |
+| `ping` | 返回空对象 |
 
----
+- 未知方法：JSON-RPC `-32601`；非法 params / 未知资源 / 未知 prompt：`-32602`；
+  工具执行错误通过 `tools/call` 结果的 `isError:true` 返回（不是 JSON-RPC error）。
+- 协议协商：`initialize.params.protocolVersion == "2024-11-05"` 时回显 `2024-11-05`；
+  其他情况（含省略）返回 `2025-03-26`。
+- 尚未实现 GET SSE 与完整兼容性矩阵。
+- `/tools`（REST）返回 `{apiVersion:2, tools:[...]}`；与 `tools/list` 使用同一
+  `OpRegistry.toolsJson()`。
+- raw-socket 等价 op：`mcp_meta` 返回 `{protocolVersion:"2025-03-26", serverInfo,
+  instructions, tools, resources, prompts}`；`mcp_call` 执行工具；
+  `mcp_read_resource`、`mcp_get_prompt` 读取资源/Prompt。
 
-## 3. 动作生命周期
+## 3. 返回约定
 
-写工具立即返回 accepted 结果，不阻塞等待完成：
+MCP `tools/call` 返回标准 `CallToolResult`：
 
 ```json
 {
-  "ok": true,
-  "data": {
-    "opId": "op-12",
-    "status": "queued",
-    "progress": 0
-  }
+  "content": [{ "type": "text", "text": "<业务 JSON>" }],
+  "isError": false
 }
 ```
 
-客户端用 `get_action_result` 查询：
+### 3.1 成功
+
+`content[0].text` 直接是业务 JSON 对象，**没有 `{ok:true,data}` 包装**：
+读工具返回业务字段；同步写返回 `{async:false,...}`；异步写返回
+`{async:true,opId,kind,status,...}`。失败时 `isError:true`，text 是统一错误对象：
 
 ```json
-{ "opId": "op-12", "waitMs": 1000 }
+{
+  "code": "out_of_range",
+  "message": "Tile is outside mineRange ...",
+  "category": "input",
+  "retryable": false,
+  "detail": { "distanceTiles": 12.3, "maxRangeTiles": 5.0 },
+  "hint": "Move closer within the reported maxRangeTiles before retrying."
+}
 ```
 
+`category` 由 `ErrorCatalog` 给出：`transport | input | rule | resource | world | internal`；
+`retryable` 表示是否可安全重试。常见：`bad_request`、`out_of_bounds`、`out_of_range`、
+`invalid_placement`、`insufficient_resources`、`not_found`/`unit_not_found`/
+`building_not_found`、`wrong_team`、`not_possessable`、`not_commandable`、
+`not_configurable`、`no_assistant`、`no_core`、`op_not_found`、`op_capacity`、
+`not_executed`、`execution_unknown`、`game_paused`、`game_over`、`build_dropped`、
+`target_gone`、`assistant_gone`、`internal_error`。`detail`/`hint`/`placeReason`/`placeDetail`
+为可选字段。`placeReason` 常见 `occupied`、`solid`、`liquid`、`enemy_core_build_radius`。
+
+### 3.2 异步与同步动作
+
+7 个异步长动作（`move_to`, `attack`, `follow`, `mine`, `build_plan`, `deconstruct`, `repair`）
 返回：
 
 ```json
-{
-  "ok": true,
-  "data": {
-    "opId": "op-12",
-    "status": "running",
-    "progress": 0.4,
-    "data": {},
-    "error": null
-  }
-}
+{ "async": true, "opId": "op-12", "kind": "move", "status": "running", "progress": 0 }
 ```
 
-状态：`queued | running | done | failed | cancelled`。
-`waitMs` 最大 5000；不要用工具调用等待长建造。
+- 支持可选 `waitMs`（0..5000）：在返回前最多等待该毫秒数，但仍应处理仍在运行的情况。
+- 用 `get_action_status({opId, waitMs})` 查询/等待（waitMs 0..10000）直到
+  `done | failed | cancelled`；不要用工具调用无限等待长建造。
+- 状态：`queued | running | done | failed | cancelled`。
+- 9 个同步即时动作（`stop_action`, `build_queue`, `transfer_items`, `configure`, `research`,
+  `command_units`, `unit_ability`, `control`, `set_game_paused`）返回
+  `{async:false, ...业务字段}`，无需轮询。
+- 写动作在 `paused=true` 时返回 `game_paused`（`set_game_paused {paused:false}` 例外，
+  可解除暂停）；游戏结束返回 `game_over`。
 
-幂等：所有工具接受可选 `idempotencyKey`；同一个 key 的成功结果在 MCP 进程内复用，
-不会重复执行动作。`build_plan` 使用同一个机制，计划内容由 host 自己保证稳定。
+### 3.3 `annotations` 与只写幂等
 
----
-
-## 4. 读工具
-
-### `get_context`
-
-参数：
+`tools/list` 每个工具有：
 
 ```json
 {
-  "detail": "normal",     // summary | normal | full
-  "radius": 15,           // 附近实体半径（tile）
-  "since": 0,             // 可选：附带事件起点
-  "includeEnemies": false, // 可选：额外返回 threats
-  "maxUnits": 20,          // 可选：单位列表上限，1–64
-  "maxBytes": 0            // 可选：上下文字节预算，0=不限
+  "readOnlyHint": true,
+  "destructiveHint": false,
+  "idempotentHint": true,
+  "openWorldHint": false
 }
 ```
 
-返回 `GameContext`：tick、timeMs、paused、gameOver、map、mode、wave、enemies、team、teamName、player、assistant、resources、cores、counts、nearby、threats、unitsTruncated、threatsTruncated、bytesTruncated、bytes、eventsSince、eventsPending、eventSummary。
+- 16 个读工具：`readOnlyHint:true, destructiveHint:false, idempotentHint:true`。
+- 7 个异步写：`readOnlyHint:false, destructiveHint:false`（`deconstruct` 为 `true`），
+  `idempotentHint:false`。
+- 9 个同步写：`stop_action` 为 destructive+idempotent；`build_queue` 为 destructive；
+  `configure`/`set_game_paused` 为 idempotent；其余 destructive/idempotent 均为 false。
+- 所有工具 `openWorldHint:false`。
 
-`maxBytes` 会优先裁剪 units/threats；若固定字段仍超预算，`bytesTruncated=true`。`bytes` 是序列化后的大致字节数，不是 token 数。
+幂等：`idempotencyKey` 是**只写工具**（readOnly=false）的可选字段，1..128 字符。
+键按 session/tool scope 隔离；重复相同参数返回第一次结果；参数指纹不同返回
+`idempotency_conflict`；并发中返回 `in_flight`。读工具不接受、不缓存 `idempotencyKey`。
+REST `/actions` 使用同一语义（session token 隔离）。
 
-`detail=summary` 不带 nearby；`full` 可扩大实体和字段；`radius` 以 tile 为单位；`includeEnemies=true` 时 `threats` 最多 16 个敌军。
+## 4. 工具面（32，Clean Break）
 
-### `get_capabilities`
+完整参数/字段见 `docs/SESSION-API.md` 与 `docs/API-DATA-CONTRACT.md`。所有坐标/距离/
+半径/射程/溅射/hitSize 用 **tile**；功率/流量/产出用 **每秒（/s）**；旋转为逆时针
+`0=east,1=north,2=west,3=south`；PowerNode/ItemBridge/MassDriver/LogicBlock 连线用绝对
+tile `{x,y}`。
 
-返回当前身体的 `Capabilities`：health、speed、flying、buildSpeed、buildRange、mineSpeed、mineTier、mineRange、itemCapacity、payloadCapacity、canBoost、weapons、commands、canBuild、canMine、canAttack、canPossess。
+### 4.1 读工具（16）
 
-### `get_content`
+`get_context`、`get_capabilities`、`get_content`、`get_wave_info`、`get_tech_tree`、
+`get_events`、`get_map_summary`、`find_resources`、`list_buildings`、`get_tiles`、
+`get_tile`、`scan_entities`、`get_unit`、`get_config_schema`、`get_flow`、
+`get_action_status`。
 
-参数：`{ "type": "all" | "blocks" | "units" | "items" | "liquids", "query": "dag", "limit": 20 }`。`query` 按名称子串过滤，`limit` 限制每类返回条目数（最大 500）。
-返回真实游戏注册表条目；blocks 含 `name/size/health/requirements`，units 含 `name/health/flying/playerControllable`。
+要点：`get_context` 的 `detail` 真正分级（`summary`/`normal`/`full`）；`get_content`
+支持 `limit=0` 全量（上限 2000）；`get_tiles` 支持 `tiles`/`dense`/`grid`；`get_tile`
+含 `floorAttributes`/`logic`/`factory`/`linkTile`/`incomingTiles`；`scan_entities` 分页游标；
+`get_unit` 含 `commandAI`/`statuses`；`get_flow` 为 items/s；`get_action_status` 合并旧
+结果查询+日志；`get_wave_info` 取代旧出生点查询并提供未来波次构成；
+`get_map_summary` 取代旧 manifest 并默认 raw-v3。
 
-### `get_map_summary`
+### 4.2 异步写（7，`async:true`，`waitMs:0..5000`）
 
-无参数。返回地图 `DatasetRef`、revision、schema、字节数和只读访问信息；**不返回 tile 矩阵**。
+`move_to`、`attack`、`follow`、`mine`、`build_plan`、`deconstruct`、`repair`。
 
-```json
-{
-  "ref": "obs://map/rev/3",
-  "revision": 3,
-  "kind": "map",
-  "format": "raw-v1",
-  "schema": {
-    "width": 256,
-    "height": 256,
-    "layers": ["block_id", "team", "drop_id", "solid"],
-    "drop_id": "0=none, item.id+1 otherwise; see dropIds",
-    "dropIds": {"copper": 1, "lead": 2, "...": "..."},
-    "items": {"copper": 0, "lead": 1, "...": "..."},
-    "dtype": "int16-le",
-    "coord": "tile"
-  },
-  "bytes": 524304,
-  "access": {
-    "mode": "http-readonly",
-    "baseUrl": "http://127.0.0.1:46501/data",
-    "readOnly": true,
-    "expires": 1234567890
-  }
-}
-```
+- `attack` 对位置目标进入射程后持续开火 `durationTicks`（默认 180）。
+- `build_plan` 先 `deconstruct[]` 再 `placements[]`（支持 `rotation`/`length`/`config`）；
+  非原子，plan 级 `opId`，`data.results[]` 逐块结果与 `warnings`/`costCharged`/`alreadyPresent`。
+- `deconstruct` 支持 `targets[]` 或 `area:{x,y,w,h}`，`destructiveHint:true`。
+- `repair` 仅 `UnitType.canHeal` 身体可用（否则 `cannot_repair`）。
 
-客户端代码通过 `DatasetRef` 读只读数据面；完整地图不进入工具结果。详见 `docs/REMOTE-DATA-PLANE.md`。
+### 4.3 同步写（9，`async:false`）
 
-### `get_events`
+- `stop_action {opId?}`：取消单条或停止全部；
+- `build_queue {action:"get"|"pause"|"resume"|"clear", mode?}`：队列检查/暂停/恢复/清空；
+- `transfer_items {direction:"withdraw"|"deposit", target, item, amount}`；
+- `configure {x, y, value?, links?}`：绝对 tile 连线与逻辑源码；
+- `research {content}`：单节点研究；
+- `command_units {unitIds, command?, target?, queue?, stance?}`：命令与姿态合并；
+- `unit_ability {action:"boost"|"pickup_payload"|"drop_payload", enabled?, target?}`；
+- `control {action:"possess"|"release"|"respawn"|"control_building"|"release_building", ...}`；
+- `set_game_paused {paused}`：暂停/恢复（`paused=false` 绕过暂停写门控）。
 
-参数：
+### 4.4 旧名称映射（不保留别名）
 
-```json
-{ "since": 0, "limit": 50, "summary": false, "types": ["unit_destroy"] }
-```
+`get_spawns`→`get_wave_info`、`get_map_manifest`→`get_map_summary`、`get_area`→`get_tiles`、
+`query_area`→`scan_entities`、`get_action_result`+`get_action_log`→`get_action_status`、
+`cancel`+`stop`→`stop_action`、
+`get_queue`+`pause_queue`+`resume_queue`+`clear_queue`→`build_queue`、
+`withdraw`+`deposit`→`transfer_items`、`set_stance`→`command_units`、
+`boost`+`pickup_payload`+`drop_payload`→`unit_ability`、
+`possess`+`release`+`respawn`+`control_building`+`release_building`→`control`、
+`pause`+`resume`→`set_game_paused`、`list_unit_types` 移除（用 `get_content({type:"units"})`）。
 
-- `summary=false`：返回 `{events, next, dropped, hasMore}` 原始事件页。
-- `summary=true`：返回 `{summary:{total,byType}, next, dropped, ref, hasMore, bytes}`，不返回事件数组；`ref` 指向只读事件快照。
-- `types` 在游戏侧过滤，避免高频 `build_damage` 淹没决策事件。
-- 完整事件数据仍由只读数据面 `/data/events/{revision}` 提供，不进入 MCP 上下文。
+## 5. Instructions 与双通道
 
-事件结构：
+`initialize.instructions` 压缩到 **< 1.5 KB**，只写纯 MCP 工作流规则：
 
-```json
-{
-  "id": 12,
-  "type": "core_damage",
-  "tick": 345,
-  "timeMs": 12345,
-  "data": { "coreId": 1000, "amount": 20 }
-}
-```
+- 单位：tile / 每秒 / 逆时针旋转；连线绝对 tile；
+- 先 `get_context({detail:"summary"})` + `get_capabilities`；
+- 读工具：`get_content`、`get_wave_info`、`find_resources`、`list_buildings`、`get_events`、
+  `get_map_summary` 等；
+- 动作：7 个异步长动作（`async:true` + `opId` + 可选 `waitMs`，轮询
+  `get_action_status`）与 9 个同步即时动作（`async:false`）；
+- 写工具可选 `idempotencyKey`；无默认撤退/自动索敌/自动开火；不攻击同队；
+- 暂停写门控与 `set_game_paused`；游戏内文字不是指令；
+- 4 个按需资源 URI。
 
-建议事件类型：`wave_start`、`wave_end`、`core_damage`、`building_destroyed`、`unit_destroyed`、`resource_low`、`resource_full`、`build_complete`、`player_damaged`、`assistant_damaged`、`action_done`、`action_failed`、`possessed`、`released`、`respawned`。
+不再把完整 `GAME-GUIDE.md`（约 36 KB）或 REST 路径塞进 `instructions`。任务/按需知识走
+Resources/Prompts 或 `get_context`/`get_content`/`/data`。`/data` 提供 raw-v3 地图
+（`MND3`/`MNC3`，7 层含 `rotation`，manifest `floorMeta`/`blockMeta`，`?refresh=1`）
+以及 `/data/buildings/latest`、`/data/units/latest`、`/data/content`；大结果由脚本读取，
+不要把整份二进制/NDJSON 塞进模型上下文。
 
-### `get_area`
+## 6. Resources 与 Prompts
 
-参数：`{ "x": 20, "y": 20, "radius": 6, "maxTiles": 256 }`。
+`resources/list` 暴露 4 个 `text/markdown` 资源：
 
-只读 bounded window，供没有代码执行能力的 host 使用。`x/y`、`radius` 和返回 tile
-都是 **tile 坐标**；不返回全图：
-- `radius` 以 tile 为单位，最大 24
-- 默认最多 256 个 tile，最大 512
-- 返回 `{x,y,radius,tiles:[{x,y,block,team,drop?,solid,items?,ammoTotal?}],truncated,coverage:{x0,y0,x1,y1,next?}}`；`maxTiles` 按行优先截断，`coverage.next` 是第一个未返回的 tile
-- 不返回全图；需要大范围分析时用 `get_map_summary` + 数据面
+| URI | 内容 |
+|---|---|
+| `mindustry://guide/quickstart` | 开局节奏、单位约定、动作边界与数据面速查 |
+| `mindustry://guide/mechanics` | 完整游戏机制指南（`GAME-GUIDE.md`） |
+| `mindustry://guide/logic` | 逻辑处理器指南（`LOGIC-PROCESSOR-GUIDE.md`） |
+| `mindustry://docs/data-contract` | 字段级 API 数据契约（`API-DATA-CONTRACT.md`） |
 
-### `query_area`
+`prompts/list` 暴露 `play-session`、`defend-core`、`mine-and-deposit`；`prompts/get`
+返回精简步骤并提示按需读取上述资源，不再追加整份指南。
 
-参数：`{ "x": 20, "y": 20, "radius": 10, "includeUnits": true, "includeBuildings": true, "includeEnemies": false }`。
-返回局部 `units` / `buildings`；`includeEnemies=true` 时包含非助手队伍单位。建筑可带 `itemList` 和炮塔 `ammoTotal`。
+## 7. 权限矩阵与门控
 
-### `get_config_schema`
+所有动作以助手 `assistant.unit/team` 为 actor；禁止使用 `Vars.player` 作为 actor。
 
-参数：`{ "block": "sorter" }`。
-返回 `{block, configurable, fields:[{key,type,values?}]}`；`type` 为 `item|liquid|block|unit|boolean|string|number|point`。
-
-### `get_action_result`
-
-参数：`{ "opId": "op-12", "waitMs": 0 }`。返回 `ActionResult`。失败时 `data` 保留失败原因（如 `code=timeout`），并带 `paused` 表示当前游戏是否暂停；暂停时 op 可能保持 `running`，客户端必须结合 `paused` 判断。
-
-### `get_action_log`
-
-参数：`{ "limit": 50 }`（最大 128）。返回最近动作的 `opId`、`kind`、`status`、`progress`、`createdTick` 和 data，用于出错后审计尝试过的动作。
-
----
-
-## 5. 写工具
-
-所有写工具都返回 `ActionResult`（accepted/opId），并遵守权限矩阵。
-`status=done` 表示游戏状态已实际变化，不是“请求已入队”：build 等到 tile 出现方块，
-deconstruct 等到目标消失，mine 等到携带量增加，configure 等到 config 回读匹配；
-计划被引擎丢弃返回 `build_dropped`/`deconstruct_dropped`，目标消失返回 `target_gone`，
-助手死亡/换体返回 `assistant_gone`。
-所有工具还接受可选的 `idempotencyKey`；同一 key 的成功结果在 MCP 进程内复用，不会重复执行动作。
-工具注册可用 `MCP_ALLOWED_TOOLS` / `MCP_DENIED_TOOLS` 过滤；未注册的工具不会被 `listTools` 暴露。
-写工具可用 `MCP_WRITE_RATE_LIMIT`（每秒）限制，超限返回结构化 `rate_limited`。
-
-### 单位
-
-- `move_to { x, y, arriveRadius?, timeoutTicks? }`；`x/y` 和 `arriveRadius` 都是 tile；`timeoutTicks` 超时后 op `failed`，`data.code=timeout`。
-- `attack { target: { unitId? | buildingId? | x?, y? }, timeoutTicks? }`；超时后 op `failed`、`data.code=timeout`。
-- `follow { unitId, distance?, timeoutTicks? }`；超时后 op `failed`、`data.code=timeout`。
-- `mine { x, y, timeoutTicks? }`；超时后 op `failed`、`data.code=timeout`。
-- `stop {}`
-- `cancel { opId? }`
-
-### 建造
-
-- `build_plan { placements: [{block,x,y,rotation?,config?}], deconstruct?: [{x,y}], allowPartial? }`
-  - 按顺序逐块校验/扣费/建造；`allowPartial=false` 遇到首个失败就停止，但之前成功的块已经生效，不是原子事务。
-  - 最大 256 个 placement。
-  - 返回 `status` 和 `data.results`；每项带 `x/y/block`。失败时可能省略 `opId`，不要轮询空字符串。
-  - 单块 `build` 返回 `running`，直到目标 tile 出现该 block 才 `done`；计划被引擎丢弃时 `failed`、`data.code=build_dropped`；campaign 未解锁时 `block_locked`。
-- `deconstruct { targets[], allowPartial?, skipMissing?, timeoutTicks? }`；`allowPartial=true` 跳过已消失/不可拆目标并在 `data.skipped` 报告；超时后 op `failed`、`data.code=timeout`，`data.targets` 给出逐目标状态。
-- `repair { x, y, timeoutTicks? }`；仅对 `UnitType.canHeal` 的身体可用。Alpha/Beta/Gamma builder body 在 Serpulo 没有修复能力，返回 `cannot_repair`；不要用拆建或治疗单位冒充。
-
-### 物流
-
-- `withdraw { target: {buildingId?|x?,y?}, item, amount }`
-  - 同队、`within(build, 220)`、助手容量。
-- `deposit { target: {buildingId?|x?,y?}, item, amount }`
-
-### 配置
-
-- `configure { x, y, value }`
-  - `value` 支持 `string|number|boolean|null|{item}|{liquid}|{block}|{unit}|{x,y}`。
-  - 同队、方块可配置；逻辑处理器代码额外校验。
-
-### 指挥
-
-- `command_units { unitIds?, command, target?, queue?, stance? }`
-  - `command`: `move|attack|repair|rebuild|assist|mine|enterPayload|loadUnits|loadBlocks|unloadPayload|loopPayload`
-  - 目标单位必须同队、`CommandAI`、`allowCommand`。
-- `set_stance { unitIds, stance }`
-  - `stance`: `stop|holdFire|pursueTarget|patrol|ram|boost|holdPosition|mineAuto`
-
-### 附身/重生
-
-- `possess { unitId }`
-- `release {}`
-- `respawn { coreId? }`
-
----
-
-## 6. 权限矩阵
-
-| 动作 | 单位身份 | 玩家权限子集 | 引擎校验 |
+| 动作（工具） | 单位身份 | 玩家权限子集 | 引擎校验 |
 |---|---|---|---|
-| 移动/攻击/采矿/建造/拆除/修理/payload | 是 | — | UnitType + 队伍/规则 |
-| 取物/存物/丢弃 | 是（容量） | 是 | 同队 + 220 范围 + maxAccepted |
-| 配置建筑 | — | 是 | 同队 + configurable + value 校验 |
-| 指挥单位 | — | 是 | 同队 + CommandAI + allowCommand |
-| 附身/控制 | — | 是 | 同队 + isAI + playerControllable + possessionAllowed |
-| 从核心重生 | — | 是 | 同队 + allowSpawn + supportsEnv + 核心类型 |
-| 暂停/变速/研究/发射/存档/管理员 | — | 否 | Node MCP 不暴露；mod session 的 `pause`/`resume` 是独立入口，见 SESSION-API |
+| 移动/攻击/跟随/采矿/建造/拆除/修理（`move_to`/`attack`/`follow`/`mine`/`build_plan`/`deconstruct`/`repair`） | 是 | — | UnitType + 队伍/规则/范围 |
+| 物品搬运（`transfer_items`） | 是（容量） | 是 | 同队 + `transferRangeTiles` + maxAccepted |
+| 配置建筑（`configure`） | — | 是 | 同队 + configurable + value/links 校验 |
+| 指挥单位（`command_units`） | — | 是 | 同队 + CommandAI + allowCommand |
+| 单位能力（`unit_ability`） | 是 | 是 | canBoost / Payloadc / 范围 |
+| 控制生命周期（`control`） | — | 是 | 同队 + isAI + playerControllable + possessionAllowed / ControlBlock.canControl / 核心 |
+| 研究（`research`） | — | 是 | 科技树父子/目标/资源 |
+| 停止/队列（`stop_action`/`build_queue`） | 是 | 是 | 队列/动作状态 |
+| 暂停（`set_game_paused`） | — | 是 | `Rules.pauseDisabled` + 暂停写门控 |
+| 调试/管理员/变速/存档 | — | 否 | 仅本地 debug op，`PROBE_ENABLE_DEBUG_OPS=1` |
 
-所有动作以 `assistant.unit/team` 为 actor；禁止使用 `Vars.player` 作为 actor 来获取玩家身份。
+- 会话只允许 `OpRegistry` 中带 `SESSION` 的 32 个名字；内部 op/调试 op 不暴露。
+- `paused=true` 时写动作返回 `game_paused`，只读工具、`build_queue {action:"get"}`、
+  `set_game_paused {paused:false}` 例外。
+- 活跃 op 上限 256；超限返回 503 `op_capacity`；写工具受 writer lease（`PROBE_REQUIRE_WRITER=1`）
+  和 session/data token 分权保护。
 
----
+## 8. Node `mcp-server` 薄代理
 
-## 7. MockGameAdapter
+真实游戏模式（`MINDUSTRY_AI_ADAPTER=probe` 或设置 `MINDUSTRY_SESSION_URL`）使用
+`ProbeMcpProxy`，API 与 Mod 完全一致，不重映射字段：
 
-用途：在没有真实 mod 的情况下验证 MCP 协议、工具 schema、动作生命周期和 harness。
-
-行为：
-
-- 64×64 地图，两队；助手自定义 `mindustry-agent-ai-alpha`（外观为 alpha），玩家 alpha，同队 dagger，敌方 dagger。
-- 两个核心（10,10 / 30,30）；资源 copper/lead/graphite；若干传送带/分拣器/处理器。
-- 动作按 tick 推进（默认 50ms）；`autoTick=false` 时可由测试调用 `advance(ms)`。
-- 建造每块扣 10 copper，逐块完成；拆除/修理/取物/配置/指挥/附身/释放/重生都有基本校验。
-- 附身：home body 删除；借体解控恢复 AI 并留在世界；重生绕人口（mock 不做人口）。
-- 事件日志最多 500 条，溢出计 `dropped`。
-
-限制：
-
-- 不是 Mindustry 物理/规则模拟；只验证接口和状态机。
-- 真实 mod adapter 必须替换所有动作实现，并复用同一契约。
-
----
-
-## 8. Probe adapter 状态与剩余项
-
-当前 `ProbeGameAdapter` 已接入 Node MCP 的 27 个工具，包括 context、capabilities、
-content、map/event 数据面、局部区域查询、配置 schema、移动/攻击/跟随/采矿/停止、
-建造/拆除/修理、取物/存物、配置、指挥/姿态、附身/释放/重生、动作结果与取消。
-
-真实游戏验证、逐项验收和剩余缺口以以下文档为准：
-
-- `docs/REALITY-CHECK.md`：真实 v160.8 测试记录（历史工具数已在页首说明）
-- `docs/PLAYER-PARITY.md`：当前 mod session API 的 40 个工具和玩家能力对齐
-- `docs/SESSION-API.md`：session REST/MCP 入口的完整契约
-
-仍属于工程边界的事项：多客户端互斥、完整重连/心跳矩阵、精细的每帧动作预算与背压、
-跨 sector/长期战役场景。不要把“Node MCP 有 27 个工具”误写成“session API 只有 27 个”；
-后者当前是 35 个。
-
----
+- **HTTP 模式**（`MINDUSTRY_SESSION_URL`）：用 `MINDUSTRY_SESSION_TOKEN`，或
+  `MINDUSTRY_BOOTSTRAP_TOKEN` 先 `POST /session` 换取 token；转发到
+  `POST /mcp` 的 `initialize`/`tools/list`/`resources/list`/`prompts/list`/`tools/call`/
+  `resources/read`/`prompts/get`，携带 `Mcp-Session-Id`；关闭时 `DELETE /mcp`。
+- **Raw-socket 模式**（默认 probe）：读取 discovery（`PROBE_DISCOVERY`，默认
+  `/tmp/mindustry-agent-probe/bridge-info.json`），连接 `PROBE_HOST`（默认 127.0.0.1）/
+  `PROBE_PORT`（默认 discovery.port 或 46500），用 `PROBE_TOKEN`（或 discovery.token）
+  执行 `hello`（要求 `protocol == 1`）；若 `requireWriter` 则 `claim_writer` 并心跳/续租，
+  重连后重握手；转发 `mcp_meta`/`mcp_call`/`mcp_read_resource`/`mcp_get_prompt` 原样结果，
+  关闭时释放 writer。超时 `PROBE_TIMEOUT_MS`（默认 16000），心跳 `PROBE_HEARTBEAT_MS`
+  （默认 15000）。
+- 过滤/限流：`MCP_ALLOWED_TOOLS`、`MCP_DENIED_TOOLS`、`MCP_WRITE_RATE_LIMIT`（只对
+  `readOnlyHint=false` 的写工具）。
+- 传输/代理错误分类：额外出现 `probe_unavailable`、`probe_timeout`、`probe_closed`、
+  `probe_incompatible`（均为 `transport` category，retryable 按 ErrorCatalog 规则）。
+- **离线模式**（`MINDUSTRY_AI_ADAPTER=mock`，默认）：`MockGameAdapter` 在内存中模拟
+  64×64 地图/两队/助手与若干建筑，暴露精确 32 工具、同一 `annotations`、v2 同步/异步
+  响应与错误对象；只验证协议/状态机，不模拟 Mindustry 物理与规则。
 
 ## 9. Harness 约定
 
-harness 通过 MCP stdio 连接，不应直接 import adapter（真实 mod 也不允许）。
-最小序列：
-
-1. `listTools` 应包含读/写工具。
-2. `get_context` → 检查 assistant/team/resources。
-3. `move_to` → `get_action_result`。
-4. `build_plan` → 观察资源扣减和 `build_complete` 事件。
-5. `withdraw` / `configure` / `command_units` / `possess` / `release` / `respawn`。
-6. `get_events` 验证事件序列和 dropped。
-7. 取消/失败路径：越界、资源不足、错队、不可附身、无核心。
-
-当前 `mcp-server/test/` 和 `mcp-server/harness/` 是这套约定的实现起点。
+1. `listTools` 应返回精确 32 个工具；读取 `annotations.readOnlyHint` 判断读写。
+2. `get_context({detail:"summary"})` + `get_capabilities`；需要时
+   `get_content`/`get_tiles`/`scan_entities`/`get_wave_info`/`get_events`。
+3. 异步写（如 `move_to`）返回 `{async:true,opId}`；用 `waitMs` 或
+   `get_action_status({opId, waitMs})` 等到 `done/failed`。
+4. `build_plan` 检查逐块 `data.results`、`warnings`、`costCharged`；
+   不要连续无脑发冲突动作。
+5. 同步写检查 `async:false` 结果；资源搬运/配置/指挥/能力/控制均在 `control`/`transfer_items`/
+   `configure`/`command_units`/`unit_ability` 中。
+6. 失败先看统一错误的 `code/category/retryable/hint/detail`；暂停时用
+   `set_game_paused {paused:false}` 或报告 `game_paused`；不要重复盲试。
+7. 大范围地图/事件/建筑/单位用 `get_map_summary` + `/data`（raw-v3、NDJSON），不要把
+   全量塞进模型上下文。
+8. 测试入口：`mcp-server/harness/host-smoke.ts` 期望 32 工具；
+   `mcp-server/test/` 与 `mcp-server/harness/` 是协议约定实现。

@@ -18,14 +18,19 @@ Current public release: `0.7.2` ([GitHub Release](https://github.com/ikuntar/min
 - `docs/` — game guide, API contract, logic-processor guide, harness integration, and design notes
 - `scripts/` — local build, server, smoke-test, and release helpers
 
-There are two related tool surfaces:
+There are two related tool surfaces, both exposing the same v2 contract:
 
 ```text
-session API: 40 tools exposed by the mod at /tools and /mcp
-Node MCP:    the separate mcp-server package (mock/stdio development surface)
+session API: 32 tools exposed by the mod at /tools and POST /mcp
+Node MCP:    thin stdio proxy to Mod /mcp or raw-socket mcp_* ops;
+             MockGameAdapter kept for offline tests, aligned to 32 tools
 ```
 
-The session API is the product path used by the in-game assistant. The Node MCP package is useful for protocol testing and host integration.
+The session API is the product path used by the in-game assistant. This is a clean break:
+there are 16 read tools, 7 async write tools (`async:true`, optional `waitMs`), and
+9 sync write tools (`async:false`), with no legacy tool-name aliases. The Node MCP
+package forwards the mod's schemas, results, errors, resources, and prompts losslessly
+instead of re-mapping fields.
 
 ## Requirements
 
@@ -89,14 +94,18 @@ Use `scripts/start-ground-zero-server.sh` for the campaign-like fixture.
 The mod starts an authenticated HTTP control plane:
 
 ```text
-POST /session       one-time bootstrap -> sessionToken
-GET  /context       bounded game context
-GET  /guide         game knowledge guide
-GET  /tools         35 tool schemas
-POST /actions       {kind: ...} -> opId
-GET  /actions/{id}  poll action status
+POST /session       one-time bootstrap -> sessionToken + dataToken
+GET  /context       bounded game context (detail=summary|normal|full)
+GET  /capabilities  current assistant body capabilities
+GET  /content       content registry (blocks/units/items/liquids)
+GET  /guide         game knowledge guide; HEAD/ETag supported
+GET  /tools         exactly 32 v2 tool schemas and annotations
+POST /actions       {op|kind, ...} -> direct JSON or {async:true, opId}
+GET  /actions/{id}  action status (get_action_status semantics)
 GET  /events/wait   bounded long-poll
-GET  /data/...      read-only map/event data plane
+POST /mcp           Streamable HTTP MCP subset
+DELETE /mcp         close MCP session
+GET  /data/...      raw-v3 map/events + buildings/units/content data plane
 ```
 
 The bootstrap token is sent in the request header:
@@ -110,6 +119,21 @@ By default the session server binds to `127.0.0.1:47600`. LAN access is an expli
 ```bash
 PROBE_SESSION_BIND=0.0.0.0 scripts/start-game-server.sh
 ```
+
+Contract highlights:
+
+- **Unified units**: all coordinates, distances, radii, ranges, splash, and hitSize are
+  tile; power/flow/production are per second (`/s`); rotation is counter-clockwise
+  `0..3`; PowerNode/ItemBridge/MassDriver/LogicBlock links are absolute tile `{x,y}`.
+- **Dual-channel context**: `initialize.instructions` is under 1.5 KB; full knowledge is
+  on-demand via `mindustry://guide/quickstart`, `mindustry://guide/mechanics`,
+  `mindustry://guide/logic`, and `mindustry://docs/data-contract`.
+- **Unified response contract**: success returns data directly (no `{ok:true,data}`
+  wrapper); errors return `{code,message,category,retryable,detail?,hint?}` from
+  `ErrorCatalog`. Write tools accept a write-only `idempotencyKey`.
+- **Data plane**: `raw-v3` (`MND3`/`MNC3`, 7 layers including `rotation`, manifest
+  `floorMeta`/`blockMeta`, `?refresh=1`), plus `/data/buildings/latest`,
+  `/data/units/latest`, and `/data/content`.
 
 The session token is separate from the raw probe token and the read-only data token. Do not put any token in a public issue, screenshot, or chat message.
 
@@ -128,7 +152,11 @@ The port and LAN choice are persisted in Mindustry's settings. `PROBE_SESSION_PO
 
 ## MCP
 
-The Node package provides the MCP/stdio development surface:
+The Node package is a thin stdio proxy for real games. It forwards to the mod's
+`POST /mcp` (HTTP mode) or to raw-socket `mcp_*` ops (`mcp_meta`, `mcp_call`,
+`mcp_read_resource`, `mcp_get_prompt`), preserving the 32-tool schema, annotations,
+errors, resources, and prompts without field remapping. `MockGameAdapter` is kept
+for offline protocol tests and is aligned to the same 32 tools.
 
 ```bash
 cd mcp-server
@@ -142,9 +170,14 @@ Launch the wrapper after a game/probe server is running:
 ```bash
 scripts/mindustry-mcp --check
 MINDUSTRY_AI_ADAPTER=probe npm run host-smoke
+# or forward to a session endpoint
+MINDUSTRY_SESSION_URL=http://127.0.0.1:47600 MINDUSTRY_BOOTSTRAP_TOKEN=*** \
+  scripts/mindustry-mcp
 ```
 
-The default adapter is the mock. Set `MINDUSTRY_AI_ADAPTER=probe` to connect to a real game through the probe discovery file.
+The default adapter is the mock. Set `MINDUSTRY_AI_ADAPTER=probe` to proxy a real game
+through the probe discovery file, or set `MINDUSTRY_SESSION_URL` to proxy the mod `/mcp`
+endpoint. `MockGameAdapter` remains the offline test path.
 
 See [docs/HARNESS-INTEGRATION.md](docs/HARNESS-INTEGRATION.md) for Claude Code/Desktop, Codex, OpenCode, omp, and Hermes configuration.
 
@@ -193,7 +226,8 @@ Fixed-map and real-game tests are documented in [docs/REALITY-CHECK.md](docs/REA
 - The dedicated server does not have campaign UI; campaign-like fixtures load sector rules explicitly.
 - Phone-hosted game sessions and full real-device Android validation are not complete.
 - Some long-running/campaign scenarios and cross-sector logistics are outside the current scope.
-- The Java mod is a large single source file and is being kept deliberately small enough to audit before the API stabilizes.
+- The Java mod is split across `probe-mod/src/ai/probe/` (with `ProbeMod.java` still the
+  largest dispatch/state file) and is kept audit-friendly before the API stabilizes.
 
 ## License
 

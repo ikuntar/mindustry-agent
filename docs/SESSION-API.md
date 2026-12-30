@@ -1,11 +1,9 @@
-# 单 Mod + 会话 API 设计
+# 单 Mod + 会话 API（v2，32 工具契约）
 
-状态：0.4.3，Phase 2 MVP + Phase 3 弹窗验收 + Phase 4 数据面 + Phase 5 MCP + Phase 6 前置（2026-11-26）。
-`probe-mod` 内已加入 `/session`、`/context`、`/actions`、`/actions/{opId}`、`/guide`、
-`/tools`、LAN 绑定、客户端 session prompt 弹窗、session server `/data`，以及
-`POST /mcp` 的最小 MCP Streamable HTTP 子集；HTTP server 已改成 `ai.probe.http`
-的 ServerSocket 实现，移除 `com.sun.net.httpserver`。已加入 JVM+dex 通用 jar 构建；
-Android 模拟器已通过游戏内导入加载，真机仍需验收。
+状态：2026-12-30，Mindustry v160.8 / `mindustry-agent` 0.7.2。
+本版是 **Clean Break**：MCP 与 REST `/actions` 只暴露 32 个 v2 工具名，**不保留旧工具名别名**。
+单一事实来源是 `probe-mod/src/ai/probe/OpRegistry.java`（工具、Schema、注解、资源、执行入口）
+和 `probe-mod/src/ai/probe/ErrorCatalog.java`（错误分类）。
 
 目标：普通用户只安装一个 Mindustry mod，按需启动一局 AI 会话；不安装 Node、
 不常驻 MCP、不安装 skill，也不需要把 MCP 永久配置进 coding harness。
@@ -16,39 +14,43 @@ Android 模拟器已通过游戏内导入加载，真机仍需验收。
 - AI 是可选功能：不是每局都要用。
 - 每局开始时，mod 弹窗给出一段 **session prompt**。
 - 用户把 prompt 粘贴到 omp/Claude/Codex 等新会话。
-- harness 通过 HTTP 调用游戏内 API，完成本局任务。
+- harness 通过 HTTP 调用游戏内 API，完成本局任务；有 MCP 能力的 host 也可选 `POST /mcp`。
 - 关闭游戏/进程退出后，endpoint 和 token 全部失效。
 - 不需要跨会话 MCP 配置、skill 或 agent 记忆。
 
-这比“把 MCP 永久安装到 coding harness”更符合实际使用：写代码和玩游戏完全分离。
-
-## 2. 组件形态
-
-目标：
+## 2. 组件形态与单一事实来源
 
 ```text
 Mindustry + mindustry-agent.jar
-  ├── 游戏内工具实现
-  ├── HTTP session/control API
-  ├── HTTP data plane
-  ├── 一次性 bootstrap token
+  ├── OpRegistry（唯一 32 工具 Schema/注解/资源源）
+  ├── ErrorCatalog（统一错误分类）
+  ├── 游戏内动作实现 / 动作队列
+  ├── REST session/control API
+  ├── Streamable HTTP POST/DELETE /mcp
+  ├── /data 一级只读数据面
   └── 游戏内弹窗（session prompt）
 
-harness（omp 等）
-  └── 粘贴 session prompt，用 shell/HTTP 工具调用
+harness / MCP host
+  ├── 直接 HTTP（session prompt 路径）
+  └── 可选：Node mcp-server 薄 stdio 代理
+        ├── HTTP 模式：转发到 Mod /mcp
+        └── RAW socket 模式：转发 mcp_meta / mcp_call /
+            mcp_read_resource / mcp_get_prompt
+MockGameAdapter 仅用于离线协议/工具测试，同样对齐 32 个工具。
 ```
 
-不再需要：
+核心原则：
 
-- Node mcp-server
-- npm/启动脚本
-- 全局 MCP 配置
-- omp skill
-- 永久保留的 token 文件
+- **单一事实来源**：`OpRegistry` 定义 32 个工具、输入 Schema、`annotations`、Resource/Prompt；
+  REST `/actions`、`/tools`、`POST /mcp` 共用同一份定义。
+- **Clean Break**：旧的 40 工具面整体收束为 32 个高内聚工具，旧名称不再作为别名暴露。
+- **薄代理**：真实游戏模式下 Node `mcp-server` 不再手工重映射字段或丢弃字段；
+  它只做 stdio ↔ `/mcp` 或 raw-socket `mcp_*` 的无损转发。
+- **双通道**：常驻上下文保持精简；需要无损/全量数据时走按需资源、专用读工具或 `/data`。
 
-## 3. 网络绑定
+## 3. 网络绑定、认证与握手
 
-目标默认：
+默认：
 
 ```text
 bind: 127.0.0.1
@@ -56,613 +58,414 @@ port: 47600
 auth: Bearer token
 ```
 
-原因：用户可能用手机/另一台电脑上的 harness 控制当前游戏。
-
-启动时枚举非 loopback IPv4，生成：
-
-```text
-EndpointInfo:
-  loopbackUrl: http://127.0.0.1:47600
-  lanUrls: [http://192.0.2.10:47600, ...]
-  protocolVersion: 1
-  toolCount: 10
-  guideVersion: 2
-```
-
-弹窗显示当前可用的局域网地址；用户选一个复制。
-
-安全约束：
+启动时枚举非 loopback IPv4；弹窗显示当前可用地址。安全约束：
 
 - 默认只绑定 `127.0.0.1`；局域网需要显式 `PROBE_SESSION_BIND=0.0.0.0`。
-- 所有请求必须带 token，不允许匿名访问。
-- token 不放进 URL query。
-- 默认不自动做公网端口映射。
-- 关闭游戏后端口关闭，所有 token 失效。
-- 不支持无 TLS 的公网直接暴露；不可信网络要求 WireGuard/Tailscale 等隧道。
+- 所有请求必须带 token，不允许匿名访问；token 不放进 URL query。
+- 默认不自动做公网端口映射；不可信网络必须使用 WireGuard/Tailscale 等隧道。
 - token 不写日志；错误信息不回显 Authorization。
-- 测试辅助 op 默认关闭，只有 `PROBE_ENABLE_DEBUG_OPS=1` 才启用；不要在可被不可信客户端访问的服务器上开启。
+- 测试辅助 op 默认关闭，只有 `PROBE_ENABLE_DEBUG_OPS=1` 才启用；发布 jar 不开启。
+- session token 与 raw probe token、只读 data token 是分开的。
 
-### 3.1 游戏内设置
+### 3.1 一次性握手与 token
 
-客户端非 headless 模式会在 `Settings -> Mindustry Agent` 注册**一级设置页**，端口、LAN
-和 prompt 控件直接放在该页，不再套一个“Open settings”按钮或二级弹窗。世界加载弹窗只保留
-Copy/Close。设置页的宽度使用 `Core.graphics` 和 `growX` 自适应，避免手机窗口横向溢出。设置页可以：
-
-- 修改 session 端口（1024–65535）并立即停止/重启 HTTP server
-- 勾选 LAN bind（`0.0.0.0`）；默认仍是 loopback
-- 刷新一次性 bootstrap token
-- 编辑、重置、复制 session prompt；编辑只影响复制文本，不改变 API 行为
-
-端口和 LAN 选项保存到 Mindustry settings（`mindustry-agent.session-port`、
-`mindustry-agent.session-lan`）。`PROBE_SESSION_PORT` / `PROBE_SESSION_BIND` 环境变量在进程
-启动时优先，覆盖保存值。rebind 不会改变已有 sessionToken、dataToken 或游戏状态；
-客户端需要连接新 endpoint。若端口被占用，面板显示失败并恢复旧端口。
-
-## 4. 一次性握手与 session token
-
-每局启动生成 **bootstrap token**：
-
-```text
-bootstrapToken = random(32 bytes)
-bootstrapUsed = false
-sessionToken = random(32 bytes)
-sessionExpires = game process lifetime
-```
-
-握手：
-
-```http
-POST /session
-Authorization: Bearer <bootstrapToken>
-Content-Type: application/json
-
-{}
-```
-
-成功：
+每局启动生成一次性 **bootstrap token**；`POST /session` 用 `Authorization: Bearer <bootstrap>`
+换取 `sessionToken` 与 `dataToken`：
 
 ```json
 {
   "sessionToken": "***",
-  "expires": "game-process",
+  "dataToken": "***",
+  "dataBaseUrl": "http://127.0.0.1:47600/data",
+  "dataTokenExpires": 1700000000000,
   "apiVersion": 1,
-  "promptVersion": 1
+  "promptVersion": 1,
+  "modVersion": "0.7.2",
+  "guideVersion": 3,
+  "guideTopics": ["build", "economy"],
+  "guideBytes": 12345,
+  "guideHash": "sha256...",
+  "guideFallback": false,
+  "endpoint": "http://127.0.0.1:47600",
+  "expires": "game-process"
 }
+```
+
+- bootstrap token 只能成功使用一次；成功后立即置为 used。
+- 后续所有控制面请求使用 `sessionToken`；`/guide`、`/tools` 也接受未使用的 bootstrap 只读访问。
+- `sessionToken` 与当前游戏进程绑定，跨 world reload 保留；关闭游戏即失效。
+- `dataToken` 默认 1h 过期；用 `POST /session/data-token` 轮换，旧 token 立即 401。
+- 重连/重启 harness 时，在游戏 UI 点击 `Refresh token` 生成新 bootstrap 和 prompt。
+- 握手失败返回 401，不区分错误/已使用，避免探测；返回体为
+  `{code:"session_expired"|"unauthorized", message, bootstrapRequired}`。
+
+### 3.2 游戏内设置
+
+`Settings -> Mindustry Agent` 是一级设置页，直接包含：
+
+- 修改 session 端口（1024–65535）并立即停止/重启 HTTP server
+- `0.0.0.0` LAN 复选框（默认 loopback）
+- 刷新一次性 bootstrap token
+- 编辑、重置、复制 session prompt（编辑只影响复制文本）
+
+端口/LAN 保存到 Mindustry settings；`PROBE_SESSION_PORT` / `PROBE_SESSION_BIND` 在进程启动时优先。
+rebind 不改变已有 sessionToken、dataToken 或游戏状态；客户端需要连接新 endpoint。
+
+## 4. 双通道上下文与按需资源
+
+### 4.1 常驻通道
+
+- `initialize.instructions` 压缩到 **< 1.5 KB**，只写入纯 MCP 工作流规则：
+  tile / 每秒口径、旋转方向、先 `get_context({detail:"summary"})` + `get_capabilities`、
+  7 个异步写工具与 9 个同步写工具、写工具 `idempotencyKey`、暂停门控、按需资源 URI。
+- 不再把 36 KB 完整指南、REST 路径或整份 `GAME-GUIDE.md` 塞进初始化上下文。
+- `get_context` 的 `detail` 真正分级：`summary` 轻量（不含 units/threats/assistantBodies/完整 rules），
+  `normal` 补规则/实体，`full` 补 `contentCounts`/`logic`/完整 `rules.researched` 等。
+- 大结果不进入模型上下文：地图/事件/建筑/单位全量走 `/data`，工具只返回摘要、分页或引用。
+
+### 4.2 按需 MCP Resources（4 个）
+
+`resources/list` / `resources/read` 提供 4 个资源：
+
+- `mindustry://guide/quickstart`：开局节奏、单位约定、动作边界与数据面速查
+- `mindustry://guide/mechanics`：完整游戏机制指南（`GAME-GUIDE.md`）
+- `mindustry://guide/logic`：逻辑处理器指南（`LOGIC-PROCESSOR-GUIDE.md`）
+- `mindustry://docs/data-contract`：字段级 API 数据契约（`API-DATA-CONTRACT.md`）
+
+`GET /guide` 仍可用（`?topic=build|economy` 追加主题，未知 topic 返回 400）；
+`GET /docs/{name}` 只服务固定白名单文档。
+`prompts/get` 返回精简任务步骤并提示按需读取资源，不再重复附加完整指南。
+
+### 4.3 代码分析通道
+
+- `get_context({detail:"full"})`：完整规则、对象、电力网络、玩家/敌军核心等。
+- `get_content`：全量内容注册表（`limit=0` 返回全部，上限 2000）。
+- `get_tiles`：`tiles` 无损逐格、`dense` 列式紧凑+字典、`grid` 2D ASCII+图例+矿表。
+- `get_wave_info`：固定出生点 + 未来波次敌军构成；`includeRawGroups=true` 暴露原始组。
+- `/data`：`raw-v3` 二进制地图、NDJSON 建筑/单位、JSON 内容注册表。
+
+## 5. 统一单位与坐标契约
+
+| 维度 | 统一口径 |
+|---|---|
+| 坐标、距离、半径、射程、溅射、hitSize、速度距离 | **tile**（1 tile = 8 内部像素；换算全在服务端） |
+| 时间/冷却 | tick（`timeMs` 是 wall clock，`time` 是游戏内毫秒） |
+| 功率、流量、射速、产出 | **每秒（`/s`）**：`get_context.power.produced/needed/balance` 及 `*PerSecond` 已乘 60；`get_flow` 为 items/s；`get_content` 用 `usePerSecond` / `powerProductionPerSecond` / `itemsPerSecond` / `liquidPerSecond` |
+| 旋转方向 | 逆时针整数 `0=east, 1=north, 2=west, 3=south` |
+| 建筑连线/配置坐标 | **绝对 tile `{x, y}`**：PowerNode、ItemBridge、MassDriver、LogicBlock 的 links 对外统一绝对 tile 坐标；服务端完成 `Point2` 相对偏移/`Point2.pack` 解包，回读均为 `{x,y}` |
+
+所有 `out_of_range` 错误的 `detail` 给出 `{ "distanceTiles": ..., "maxRangeTiles": ... }`。
+
+## 6. 统一响应契约与 ErrorCatalog
+
+### 6.1 成功
+
+成功直接返回业务 JSON 对象，**没有 `{ok:true,data}` 包装**；MCP `tools/call` 的
+`content[0].text` 就是该 JSON，`isError:false`。
+
+- 异步长动作：`{ "async": true, "opId": "op-1", "status": "queued"|"running", "progress": ... }`
+- 同步即时动作：`{ "async": false, ...业务字段 }`（无需轮询）
+- 读工具：直接返回查询结果对象
+
+### 6.2 失败
+
+失败返回统一错误对象，MCP `isError:true`：
+
+```json
+{
+  "code": "out_of_range",
+  "message": "Tile is outside mineRange ...",
+  "category": "input",
+  "retryable": false,
+  "detail": { "distanceTiles": 12.3, "maxRangeTiles": 5.0 },
+  "hint": "Move closer within the reported maxRangeTiles before retrying."
+}
+```
+
+可选字段：
+
+- `detail`：结构化细节（如 `out_of_range` 的距离/最大射程）
+- `hint`：可操作的下一步建议
+- `placeReason` / `placeDetail`：放置失败原因（`occupied`、`solid`、`liquid`、
+  `enemy_core_build_radius`、`out_of_range` 等）
+
+`ErrorCatalog` 分类（`category`）与 `retryable`：
+
+| category | 含义 | retryable |
+|---|---|---|
+| `transport` | 队列/传输/容量/超时（`not_executed`、`op_capacity`、`rate_limited`、`in_flight`、`timeout`、`not_ready`、`no_world` 等） | 通常 true；`execution_unknown` 为 false，必须先 `get_action_status` 并按原 `idempotencyKey` 重试 |
+| `input` | 参数/目标/范围非法（`bad_request`、`not_found`、`out_of_range`、`invalid_placement`、`configure_rejected`、`hand_full` 等） | false |
+| `rule` | 权限/规则/能力限制（`unauthorized`、`wrong_team`、`block_locked`、`pause_disabled`、`cannot_repair`、`not_commandable` 等） | false |
+| `resource` | `insufficient_resources` | false |
+| `world` | 暂停/结束/实体消失（`game_paused` 为 true；`game_over`、`no_assistant`、`no_core`、`assistant_gone`、`target_gone`、`build_dropped` 等为 false） | 见左 |
+| `internal` | 未预期错误 | false |
+
+HTTP 层仍保留有意义的状态码：400/401/403/404/409/429/503/504；响应体统一使用上述错误对象
+（认证 401 的额外 `bootstrapRequired` 字段除外）。命令队列超时：未取到命令返回 503
+`not_executed`；已开始但 5s 未完成返回 504 `execution_unknown`。
+
+## 7. 32 个工具（Clean Break）
+
+`Read` 16 个（`readOnlyHint:true`），异步写 7 个（`async:true`，可选 `waitMs: 0..5000`），
+同步写 9 个（`async:false`）。所有写工具接受可选 `idempotencyKey`（1..128 字符，仅写工具缓存）。
+
+### 7.1 读工具（16）
+
+| # | 工具 | 关键参数 | 说明 |
+|---:|---|---|---|
+| 1 | `get_context` | `detail?: "summary"\|"normal"\|"full"`, `radius?`, `since?`, `includeEnemies?`, `maxUnits?`, `maxBytes?` | 真正分级；含 players[]、unitCap、unitCountsByType、enemyCores[]、每秒电力网络 |
+| 2 | `get_capabilities` | 无 | 当前身体能力；build/mine/transfer range 为 tile，新增 `speedTilesPerSec`、`transferRangeTiles` |
+| 3 | `get_content` | `type?`, `query?`, `role?`, `unlockedOnly?`, `offset?`, `limit?` (0=全量，≤2000) | 全内容注册表；Floor、全消耗类型、能量/激光炮塔、投影器、墙、单位参数 |
+| 4 | `get_wave_info` | `fromWave?`, `count?` (1..20), `includeRawGroups?` | 取代旧出生点查询；固定出生点、保护半径、未来 N 波敌军构成（air/ground/guardian/shield） |
+| 5 | `get_tech_tree` | `content?`, `flat?`, `offset?`, `limit?` (≤500) | 分支或全量科技树，含 parent/children/depth/researched/blockedReason |
+| 6 | `get_events` | `since?`, `limit?` (≤200), `types?`, `summary?`, `waitMs?` (0..10000) | 事件增量；内置可选长轮询与 summary |
+| 7 | `get_map_summary` | `format?: "raw-v3"\|"raw-v2"\|"raw-v1"`, `refresh?` | 地图 DatasetRef、schema（v3 含 floorMeta/blockMeta）、exploredRatio、presentOres、/data 端点索引 |
+| 8 | `find_resources` | `item?`, `liquid?`, `attribute?`, `x?`, `y?`, `maxClusters?`, `includeWallOre?` | 全图 8×8 桶聚类矿脉/液池/属性地板，按距离排序 |
+| 9 | `list_buildings` | `team?`, `block?`, `role?`, `filter?`, `x?`, `y?`, `offset?`, `limit?` | 全图建筑索引；filter: all/damaged/low_ammo/stalled/constructing；按 block 汇总 |
+| 10 | `get_tiles` | `x`, `y`, `radius` (≤24), `format?: "tiles"\|"dense"\|"grid"`, `maxTiles?`, `cursor?` | 取代旧区域查询；三种格式，支持分页游标 |
+| 11 | `get_tile` | `x`, `y`, `block?`, `rotation?` | 单格详情与放置预检；floorAttributes、LogicBuild code/links、factory 状态、bridge 解包 linkTile/incomingTiles |
+| 12 | `scan_entities` | `x`, `y`, `radius?` (≤32), `includeUnits?`, `includeBuildings?`, `includeEnemies?`, `detail?`, `maxUnits?`, `maxBuildings?`, `cursor?` | 取代旧区域实体查询；实体列表+游标分页 |
+| 13 | `get_unit` | `unitId` | 单位详情；commandAI（command/target/queue/stances）、statuses[]、LAccess 传感器 |
+| 14 | `get_config_schema` | `block` | 动态配置 schema；覆盖 sorter/unloader/source/switch/message/logic/power-node/bridge/mass-driver/unit-factory 等 |
+| 15 | `get_flow` | `target` (team/core 或 `{x,y}`/`{buildingId}`), `window?` (≤60) | 队伍/核心/建筑滚动吞吐（items/s）；传送带/钻头/桥状态 |
+| 16 | `get_action_status` | `opId?`, `waitMs?` (0..10000), `limit?` | 取代结果+日志两个旧工具：带 `opId` 查询/等待单个动作；省略返回最近动作审计日志 |
+
+> `list_unit_types` 已移除；使用 `get_content({type:"units"})`。
+
+### 7.2 异步长动作（7，`async: true`，`waitMs: 0..5000`）
+
+| # | 工具 | 要点 |
+|---:|---|---|
+| 17 | `move_to` | 目标 tile 坐标、`arriveRadius`、`timeoutTicks`、可选 `waitMs` |
+| 18 | `attack` | 目标 unit/building/位置；位置攻击在射程内持续开火 `durationTicks`（默认 180），不再进射程即停 |
+| 19 | `follow` | `unitId`、`distance`（tile）；可选 `waitMs` |
+| 20 | `mine` | tile 坐标；`untilAmount`/`untilFull`/`until:{item,amount}`；受 `mineRange` 限制 |
+| 21 | `build_plan` | 先执行 `deconstruct[]`，再按顺序执行 `placements[]`（支持 `rotation`/`length`/`config`）；plan 级 `opId`；非原子，`allowPartial=false` 遇首个失败停止 |
+| 22 | `deconstruct` | `targets[]` 或 `area:{x,y,w,h}`；`destructiveHint:true`；支持 `skipMissing`/`allowPartial` |
+| 23 | `repair` | 仅 `UnitType.canHeal` 身体可用；否则 `cannot_repair` |
+
+### 7.3 同步即时动作（9，`async: false`）
+
+| # | 工具 | 要点 |
+|---:|---|---|
+| 24 | `stop_action` | 取代旧 cancel+stop：传 `opId` 取消单个，省略停止全部移动/武器/采矿/队列 |
+| 25 | `build_queue` | 取代旧队列查询/暂停/恢复/清空：`action: "get"\|"pause"\|"resume"\|"clear"`，`mode?` |
+| 26 | `transfer_items` | 取代 withdraw+deposit：`direction: "withdraw"\|"deposit"`，`target`、`item`、`amount` |
+| 27 | `configure` | 同队配置；PowerNode/ItemBridge/MassDriver 用绝对 tile `{x,y}`；LogicBuild 支持明文 code 与 `links:{add,remove,set}`（绝对 tile） |
+| 28 | `research` | 单节点研究：`content`；消耗核心资源，无队列 |
+| 29 | `command_units` | 取代旧 command_units+set_stance：`unitIds[]`，`command?` 与/或 `stance?`，`target?`、`queue?` |
+| 30 | `unit_ability` | 取代 boost/pickup_payload/drop_payload：`action: "boost"\|"pickup_payload"\|"drop_payload"`，`enabled?`、`target?` |
+| 31 | `control` | 取代 possess/release/respawn/control_building/release_building：`action`、`unitId?`、`coreId?`、`buildingId?`、`x?`、`y?` |
+| 32 | `set_game_paused` | 取代 pause+resume：`paused: boolean`；`paused:false` 放行通过暂停写门控 |
+
+### 7.4 旧名到新名的 Clean Break 映射
+
+不保留旧工具名别名；旧客户端必须一次性迁移：
+
+| 旧工具名 | 新工具 |
+|---|---|
+| `get_spawns` | `get_wave_info` |
+| `get_map_manifest` | `get_map_summary` |
+| `get_area` | `get_tiles` |
+| `query_area` | `scan_entities` |
+| `get_action_result` + `get_action_log` | `get_action_status` |
+| `cancel` + `stop` | `stop_action` |
+| `get_queue` + `pause_queue` + `resume_queue` + `clear_queue` | `build_queue` |
+| `withdraw` + `deposit` | `transfer_items` |
+| `set_stance` | `command_units` |
+| `boost` + `pickup_payload` + `drop_payload` | `unit_ability` |
+| `possess` + `release` + `respawn` + `control_building` + `release_building` | `control` |
+| `pause` + `resume` | `set_game_paused` |
+| `list_unit_types` | 移除；用 `get_content({type:"units"})` |
+
+## 8. MCP 协议（`/mcp`）
+
+```text
+POST   /mcp      JSON-RPC 2.0（Streamable HTTP 子集）
+DELETE /mcp      关闭当前 MCP session（204）
+```
+
+已实现方法：
+
+- `initialize`：返回 `protocolVersion`、`capabilities`（tools/resources/prompts）、
+  `serverInfo=mindustry-agent`、`instructions`（< 1.5 KB）；响应头带 `Mcp-Session-Id`。
+- `notifications/initialized`：无 id 的 notification 返回 202、无 body。
+- `tools/list`：返回 `OpRegistry.toolsJson().tools` 的 **32** 个工具，包含 `inputSchema` 与
+  `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint:false`）。
+- `tools/call`：复用会话执行引擎；成功直接返回业务 JSON，失败 `isError:true` + 统一错误对象。
+- `resources/list` / `resources/read`：4 个 `mindustry://...` 资源（见 4.2）。
+- `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；
+  返回精简步骤并指向资源，不追加完整指南。
+- `ping`：返回空对象。
+- 未知方法：JSON-RPC `-32601`；参数/未知资源/未知 prompt：`-32602` 或工具错误。
+
+协议协商：
+
+- 客户端 `initialize.params.protocolVersion` 为 `2024-11-05` 时回显 `2024-11-05`；
+- 其他情况（含省略）返回 `2025-03-26`。
+- `DELETE /mcp` 需要 session token；清除 `Mcp-Session-Id` 并返回 204。
+
+写工具幂等：`idempotencyKey` 只对非只读工具生效（1..128 字符）；同一 session + 工具 + key
+复用第一次结果，参数指纹不同返回 `idempotency_conflict`，并发中返回 `in_flight`；
+读工具不缓存，也不接收 `idempotencyKey`。
+
+鉴权：`Authorization: Bearer <sessionToken>`。尚未实现 GET SSE 与完整兼容性矩阵。
+MCP 与 REST 共用 `OpRegistry` Schema、32 工具名、错误分类和动作队列，避免行为漂移。
+
+### 8.1 Node `mcp-server` 薄代理
+
+- 真实游戏模式：`MINDUSTRY_AI_ADAPTER=probe` 或设置 `MINDUSTRY_SESSION_URL`。
+- HTTP 模式：设置 `MINDUSTRY_SESSION_URL`（如 `http://127.0.0.1:47600`）与
+  `MINDUSTRY_SESSION_TOKEN` 或 `MINDUSTRY_BOOTSTRAP_TOKEN`；转发到 `POST /mcp`，
+  传递 `Mcp-Session-Id`，关闭时调用 `DELETE /mcp`。
+- 默认 raw-socket 模式：读取 discovery（`PROBE_DISCOVERY`，默认
+  `/tmp/mindustry-agent-probe/bridge-info.json`），完成 `hello`（协议版本必须为 1）与可选
+  `claim_writer`/心跳/重连，把 `mcp_meta`、`mcp_call`、`mcp_read_resource`、`mcp_get_prompt`
+  原样转发；不重映射字段。
+- `MINDUSTRY_AI_ADAPTER=mock`（默认/离线测试）使用 `MockGameAdapter`，同样暴露 32 个工具。
+
+## 9. REST 控制面
+
+所有 `/actions` 和 `/context` 坐标都是 tile；`GET /health` 不经过命令队列，返回
+`tick/paused/queueDepth/lastUpdateAgo/ops/eventSeq/mapRevision/gameOver/won/captured`，
+用于区分暂停与模拟线程卡住。
+
+控制面主要端点：
+
+```text
+POST /session              bootstrap -> sessionToken + dataToken
+POST /session/data-token   轮换 dataToken（session token）
+GET  /health               健康与队列状态
+GET  /                     控制面/数据面端点索引
+GET  /context              默认 detail=summary；query: detail/radius/since/includeEnemies/maxUnits/maxBytes
+GET  /capabilities         当前身体能力
+GET  /content              query: type/query/limit（limit 上限 2000）
+GET  /guide                ?topic=build|economy；ETag/HEAD/304
+GET  /tools                32 个工具 Schema 与 annotations；ETag/HEAD/304；apiVersion=2
+GET  /docs/{name}          固定白名单文档
+GET  /actions/{opId}       opId 状态（?waitMs=，内部等价 get_action_status）
+POST /actions              {op|kind, ...} -> 32 工具之一；写工具支持 idempotencyKey
+GET  /events/wait          长轮询（since/timeoutMs ≤30000/types/limit ≤100）
+POST /cancel               HTTP 便捷路由：转发 stop_action 且保留 opId
+POST /stop                 HTTP 便捷路由：转发 stop_action 且移除 opId
+POST /mcp                  Streamable HTTP MCP 子集
+DELETE /mcp                关闭 MCP session
 ```
 
 规则：
 
-- bootstrap token 只能成功使用一次；成功后立即置为 used。
-- 后续所有 API 使用 `sessionToken`，不再使用 bootstrap token。
-- sessionToken 与当前游戏进程绑定；游戏退出/进程崩溃即失效。
-- 不把 token 写入持久文件。
-- 重连/omp 重启需要继续本局时，用户点击弹窗的“重新生成 session prompt”，
-  产生新的 bootstrap token 和 session；旧 session 可保留到游戏结束或显式撤销。
-- 握手失败返回 401，不区分“token 错误/已使用”，避免探测。
+- `/actions` 的动作字段是顶层字段，不要包成 `args`；`op` 或 `kind` 指定 32 个工具名之一。
+  非白名单 op 返回 403 `forbidden`。
+- 异步工具立即返回 `async:true` + `opId`；可选 `waitMs`（0..5000）会在返回前等待至完成或超时；
+  客户端仍应轮询 `get_action_status` 直到 `done|failed`。状态枚举
+  `queued | running | done | failed | cancelled`。
+- 同步工具直接返回 `async:false` 和业务字段，不需要轮询。
+- 活跃 op 硬上限 256；达到上限返回 503 `op_capacity`；已结束 op 自动淘汰。
+- `/actions` 的 `idempotencyKey`（写工具）按 session 隔离，LRU 256；重复 key 返回第一次结果；
+  参数不同返回 409 `idempotency_conflict`；并发中返回 503 `in_flight`。
+- 命令队列超时：游戏线程未取到命令返回 503 `not_executed`（可安全重试）；已开始 5s 未完成
+  返回 504 `execution_unknown`（不可假定未执行，重试必须带同一 `idempotencyKey`）。
+- `build_plan` 在 session 层展开为多个 `build`/`deconstruct` 调用；先执行 `deconstruct[]`，
+  再顺序执行 `placements[]`。初始返回
+  `{async:true,status:"queued"|"failed",data:{results[]},paused,allowPartial,opId?,planOpId?}`；
+  有成功子项时 `opId` 指向 plan 级 op，轮询它得到全部 placement 的最终 `data.results[]`。
+  失败项带 `error`，成功项可带 `warnings[]`（传送带朝向/落点警告）；已有同种方块的
+  `alreadyPresent:true` 是幂等成功。`build_plan` 非原子。
+- `/events/wait`：`since` 后有匹配事件立即返回；否则阻塞至事件到达或 `timeoutMs` 到期；
+  返回 `events`、`next`、`dropped`、`hasMore`、`timedOut`、`worldReloaded`、`paused`、
+  `gameOver`、`won`、`eventSeq`；`timedOut=true` 不是失败。
+- `/guide` 与 `/tools` 支持 `HEAD` 与 `ETag: "sha256:..."`/`If-None-Match` 304；
+  控制面普通 JSON 响应不再声明 `Accept-Ranges`（只有 `/data` 的 Range 响应声明）。
+- `GET /guide` 返回响应头 `X-Guide-Bytes`、`X-Guide-Hash`、`X-Guide-Version`、`X-Guide-Topic`、
+  `X-Guide-Fallback`；`guideVersion`/`guideTopics` 也会出现在 `/session` 与 `/` 响应。
+- `/context` 的 `detail` 真正分级：`summary` 默认并省略实体/完整规则；`normal` 带规则与实体；
+  `full` 带 `contentCounts`/`logic`/`researched` 等。`maxBytes` 会优先裁剪电力网络建筑、规则与实体。
+- `/events/wait` 的 `types` 可用逗号分隔；省略不过滤。
 
-注意：一次性握手降低重放风险，但不能阻止 token 在**本局运行期间**通过
-模型上下文、provider 日志、终端历史或截图泄露。该风险在“仅控制游戏助手、
-关闭游戏即失效”的边界内可接受；产品化可加 TLS/分权 token。
+### 9.1 暂停、结束与门控
 
-## 5. Session prompt
+- 玩家可以暂停/恢复；暂停时模拟 tick 不推进。
+- AI 通过同步工具 `set_game_paused {paused}` 显式暂停/恢复；受 `Rules.pauseDisabled` 约束，
+  禁用时返回 `pause_disabled`。
+- 除 `set_game_paused {paused:false}` 外，`paused=true` 时写动作返回 `game_paused`；
+  只读工具和 `build_queue {action:"get"}` 仍可读。
+- `set_game_paused` 本身是写工具且 `idempotentHint:true`；暂停期间不自动重生，running op 不补帧。
+- `gameOver=true` 后写动作返回 `game_over`；本局生命周期结束，需玩家重新加载世界。
+- 不提供 `restart`/`new_session`/地图选择；跨局自动化不属于权限范围。
 
-弹窗生成简短、可直接粘贴的 prompt：
+### 9.2 迷雾契约
 
-```text
-Mindustry Agent session
-A live Mindustry co-op assistant API for this game. You control the assistant unit, not the human player.
-Endpoint: http://192.0.2.10:47600
-Bootstrap token: ***
+`rules.fog=true` 时：
 
-Use: GET /guide and GET /tools first with Authorization: Bearer <bootstrap>. POST /session with Authorization: Bearer <bootstrap> to get a sessionToken; use it for /context, /actions, and /events/wait. Actions are asynchronous: poll /actions/{opId}. Use the returned dataToken only for /data.
-Action policy: there is no default retreat, idle targeting, or auto-fire. Move/attack/follow/build/mine only on an explicit action; do not repeat a failed action without reading its error.
-The bootstrap token is single-use; a world load rotates it (copy the new prompt); sessionToken survives world reloads; dataToken expires.
-```
+- `get_tile`/`get_tiles` 对未发现 tile 返回 `discovered:false,hidden:true,block:"hidden",team:-1`；
+  已发现但不可见 tile 只给地形/矿，`block:"hidden"`、`team:-1`，不返回库存/config。
+- `scan_entities`、`get_context.threats`、`get_unit`、`list_buildings`、`find_resources` 按可见性过滤。
+- 地图快照只写已发现地形，manifest 带 `fog/visibility`；事件按助手队伍可见性入队。
+- `get_context.rules.fog/staticFog` 可判断当前模式；实际对局以返回的 `hidden` 为准。
 
-`GET /guide` 和 `GET /tools` 接受未使用的 bootstrap token；后续动作必须换成
-sessionToken。需要重新接入时，在 UI 设置里 `Refresh token`，再复制新的 prompt。
+## 10. `/data` 一级代码分析数据面
 
-要点：
-
-- prompt 不是 MCP 配置的替代品；它是“本局 API 会话语义”。
-- token 只在本进程有效；sessionToken 跨 world reload 保留，bootstrap 每次 world reload 轮换，dataToken 默认 1h。
-- 不要求 harness 修改全局配置或安装 skill。
-- 不承诺所有 harness 都能自动配置 MCP；有 shell/HTTP 的 harness 用 REST 即可。
-
-## 6. REST API
-
-### 控制面（小 JSON）
-
-所有 `/actions` 和 `/context` 坐标都是 tile；引擎内部 8 px/tile 不暴露。`GET /health` 不经过命令队列，返回 `tick/paused/queueDepth/lastUpdateAgo/ops`，用于区分暂停与模拟线程卡住。`query_area` 的半径硬上限为 32 tile，单位和建筑各最多 64 条，超出时 `truncated` 标记；长查询不再能占满控制面。`get_unit`/`get_tile` 额外提供 `entity` + `unit`/`building` 的 `LAccess` 传感器字段；`query_area` 默认摘要，`detail:"full"` 才附加完整传感器对象。`get_spawns` 读取 `WaveSpawner.getSpawns()` 的固定波次出生点：`x/y`、`dropZoneRadius`、`enemyCoreBuildRadius` 都是 tile；带 `waveTeam`、`polygonCoreProtection`、`showSpawns/hideSpawns` 和每个点的可见性。`get_tile.spawnZone` 给出 `known/radius/inside/distance/nearestSpawn`（均为 tile），`inside=true` 表示该格位于出生/空投区；建造预检失败时 `placeReason` 可能是 `enemy_core_build_radius`。迷雾开启时默认只返回可见点，除非规则本身在 minimap 暴露出生点。
-
-`/context` 摘要包含 `wave`/`wavetime`/`waveTimer`、`mission`/`objectives`/`tutorial`、只读 `rules`（含 `winWave`、倍率、`sector.captureWave`、`fog`、`staticFog`）、`resourceCapacity`、`resourcesFull`、core `items`/`itemCapacity`，以及只列 `ProbeController` 的 `assistantBodies`。`context.power` 只汇总助手当前队伍的电力网络（每条带 `team`）；`TimerObjective` 的 `current=-1`、`progressAvailable=false`，用 `display` 读取游戏给出的倒计时文本。
-
-字段级数据契约（实体结构、枚举、config 形状、错误码）见 `docs/API-DATA-CONTRACT.md`；`/guide` 第 16 节是面向 harness 的速查版。`detail` 参数当前只做兼容，实际响应仍是有界结构，大小由 `maxBytes`/`maxUnits` 控制。
-
-迷雾开启（`rules.fog=true`）时：`get_tile`/`get_area` 对未发现 tile 返回 `discovered=false,hidden=true`；已发现但不可见 tile 只返回地形/矿，block 为 `hidden`、team 为 -1，不返回建筑库存/config；`query_area`、`get_context.threats`、`get_unit` 过滤不可见实体；地图快照只写已发现地形，manifest 带 `fog/visibility`；事件按助手队伍可见性入队。`get_context.rules.fog/staticFog` 可判断当前模式。
-
-```text
-POST /session
-GET  /health
-GET  /
-GET  /context?detail=summary|full&radius=...&since=...
-GET  /capabilities
-GET  /content?type=units|blocks|items
-GET  /guide?topic=build|economy
-GET  /events/wait?since=N&timeoutMs=15000&types=...&limit=...
-GET  /actions/{opId}
-POST /actions
-POST /cancel
-GET  /capabilities
-GET  /content?type=blocks|items|units|liquids&query=&limit=
-```
-
-`/events/wait` 是长轮询：
-
-- 如果 `since` 之后已有匹配事件，立即返回
-- 否则阻塞到事件到达或 `timeoutMs` 到期
-- `timeoutMs` 上限 30000ms；客户端 socket 超时应大于它
-- 命令队列超时：游戏线程未取到命令时返回 `503 not_executed`（可安全重试）；已开始执行但 5s 未完成返回 `504 execution_unknown`（不可假定未执行，重试必须带同一 `idempotencyKey`）；未开始的命令标记 cancelled，不会再执行。
-- `types` 用逗号分隔；省略表示不过滤
-- `limit` 上限 **100**；超过按 100 返回。必须用响应 `next` 继续翻页，不能只看一次响应就认为事件已读完
-- 活跃 op 硬上限 256；已结束 op 自动淘汰，全部活跃时新写动作返回 `503 {code:"op_capacity"}`，不会无上限增长。
-- `/actions` 接受可选 `idempotencyKey`（1..128 字符，按 session token 隔离，LRU 256）：重复 key 返回第一次结果/opId，不再执行动作。
-- `get_action_result.waitMs` 会轮询 op 状态，最多 5s；`build`/`deconstruct`/`repair` 默认 1200 tick 超时，显式 `timeoutTicks=0` 可关闭。
-- 返回 `events`、`next`、`dropped`、`hasMore`、`timedOut`、`paused`、`gameOver`、`won`
-- `timedOut=true` 不是失败，只表示本次没有事件
-
-暂停规则必须写进 session prompt/guide：
-
-- 玩家可以暂停/恢复；暂停时模拟 tick 不推进
-- AI 也可以显式 `pause`/`resume`，但受 `Rules.pauseDisabled` 约束
-- 除 `resume` 外，`paused=true` 时写动作返回 `game_paused`
-- `gameOver=true` 时写动作返回 `game_over`；本局生命周期结束，需玩家重新加载世界；session 进程和 token 仍在，但不会自动 restart
-- **范围拍板**：session API 只在当前单局内工作；不提供 `restart`/`new_session`/世界加载保存/地图选择，跨局自动化不属于本工具权限
-- `pause`/`resume` 都必须绕过暂停写门控；否则无法恢复
-- 暂停期间不自动重生，running op 不会补帧
-
-服务端已把这条规则做成硬门控：`paused=true` 时 `/actions` 的写 op 返回
-`game_paused`，只读 op 和 `resume` 继续可用；`ensureAssistant()` 在暂停期间
-也不会自动重生。
-
-玩家能力动作（同一白名单）：
-
-- `control_building {buildingId|x,y}` / `release_building`：`ControlBlock` 建筑控制，
-  不是单位 `possess`；`get_context.control` 报告 building/pseudo-unit identity。
-- `boost {enabled}`：仅 `UnitType.canBoost`；被动 abilities 由单位类型自动运行。
-- `pickup_payload {target}` / `drop_payload`：仅 `Payloadc` body；payload conveyor
-  按建筑自身接收规则，不额外造 `enter_payload`。
-- `get_config_schema {block}`：返回可配置字段和合法值；`UnitFactory` 的 `value`
-  是 `plans[].index`，不是生产队列。
-- `get_tech_tree {content?,flat?,offset?,limit?}`：只读 parent/children、depth、planet/sector、
-  成本、objectives、researched、blockedReason；研究仍是逐节点 `research`，无队列。
-  `flat=true` 返回 `TechTree.all` 的全量切片，按 `offset/nextOffset` 分页，`limit` 上限
-  500；根分支查询仍可传 `content`。`blockedReason` 只在真的被阻塞时出现；
-  已解锁/可研究节点省略该字段，`researched` 与 `unlocked` 不是同一状态。`content` 只接受有 TechNode 的方块/单位；物品没有
-  独立 tech node，物品层级要用 `parameters.inputs/outputs` 和产出方块的 tech depth 推导。
-
-会话 `/actions` 只允许 `/tools` 暴露的 39 个名字；内部调试 op 只走本地 probe
-socket/token，且默认由 `PROBE_ENABLE_DEBUG_OPS` 关闭。`build_plan` 在 session 层展开为多个 `build`/`deconstruct` 调用，
-返回 `{status,data:{results,allowPartial}}`；有成功子项时返回 plan 级 `opId`
-（同时有 `planOpId`），轮询它得到全部 placement 的最终 `data.results[]`；失败且没有
-成功子项时可能没有 `opId`（不返回空字符串）。
-它按顺序逐块执行，不是原子事务；`allowPartial=false` 只表示遇到首个失败就停止，
-失败前的成功块已经生效。每个 `data.results[]` 项带 `x/y/block`，失败项的错误也在
-该项里。plan 级 op 会聚合每个子 op 的最终状态。`status=queued` 只表示已入队，单块 build 的 op 要等目标 tile 真正出现方块
-才 `done`，计划被引擎丢弃则 `failed/build_dropped`，campaign 未解锁返回
-`block_locked`。
-
-动作：
-
-```json
-{
-  "kind": "move_to",
-  "x": 119,
-  "y": 73,
-  "arriveRadius": 1.5,
-  "timeoutTicks": 600
-}
-```
-
-`move_to` / `get_area` / `query_area` / `attack` 的 `x/y` 以及所有 `radius` 都是
-**tile 单位**（单位位置可带小数）；`mine`/`build`/`configure`/`deconstruct` 用整数 tile。
-`deconstruct` 也接受游戏允许拆除的静态道具，
-是否允许以 `Build.validBreak` 为准；`get_area.coverage.next` 是 tile 坐标，
-可作为 `cursor:{x,y}` 传回继续分页；session prompt 和 `/tools` 都标了单位。
-
-`research` 使用 `{ "content": "duo" }`（也可用 `block`/`unit`），消耗队伍核心资源并解锁科技；`/content?type=blocks|units` 返回 `researched` 与 `researchCost`，`/context.rules.researched` 是当前研究集合。
-
-返回：
-
-```json
-{ "opId": "op-1", "status": "running" }
-```
-
-`GET /` 返回控制面/数据面端点索引（需要 session token）：
-
-```json
-{
-  "apiVersion": 1,
-  "control": ["/session", "/health", "/context", "/capabilities", "/content", "/guide", "/tools", "/docs/{name}", "/actions", "/actions/{opId}", "/events/wait", "/cancel", "/stop", "/session/data-token", "/mcp"],
-  "data": ["/data/manifest/latest", "/data/map/latest", "/data/map/{revision}", "/data/map/{revision}/chunk/{x}/{y}", "/data/events/latest", "/data/events/{revision}/page/{cursor}"]
-}
-```
-
-小结果直接 JSON；不要返回全图。
-
-### 数据面（大结果）
-
-当前 session server 已挂载 `/data`；旧的 `127.0.0.1:46501/data` 仍保留给 MCP 开发路径。
+`/data` 只接受 `dataToken`（`Authorization: Bearer`），与 session token 分离；限流、过期返回
+410 `ref_expired`、429 `rate_limited`。端点：
 
 ```text
-GET /data/map/latest
-GET /data/map/{revision}
-GET /data/map/{revision}/chunk/{x}/{y}
-GET /data/manifest/latest
-GET /data/events/latest
-GET /data/events/{revision}/page/{cursor}
+GET /data/manifest/latest | /data/manifest/{revision}?format=raw-v3
+GET /data/map/latest | /data/map/{revision}?format=raw-v3
+GET /data/map/{revision}/chunk/{cx}/{cy}?format=raw-v3
+GET /data/events/latest | /data/events/{revision}
+GET /data/events/{revision}/page/{cursor}?limit=
+GET /data/buildings/latest      application/x-ndjson
+GET /data/units/latest          application/x-ndjson
+GET /data/content               application/json（带 ETag）
 ```
 
-特点：
-
-- 二进制/NDJSON，不包成 MCP JSON。
-- 支持 `Content-Length`、`Content-Range`、`ETag`/revision；`If-None-Match` 命中返回 `304`。
-- raw-v1 地图层 `drop_id` 的编码是 `0=无矿，item.id+1=该物品`；例如 copper 的 `drop_id=1`。客户端必须用 manifest 的 `schema.items` / `schema.dropIds` 解码，不能把 `drop_id == item.id` 当作矿。
-- raw-v2 使用 `format=raw-v2`，层为 `floor_id/overlay_id/block_id/team/flags/construction_target_id`；施工 tile 的 `block_id` 是 `build1/build2`，目标方块看 `construction_target_id`。
-- token 用 header，不放 URL。
-- `POST /session` 返回 `sessionToken` 和独立的 `dataToken`（以及 `dataBaseUrl`、`modVersion`、`guideVersion`、`guideTopics`、`guideBytes`、`guideHash`、`guideFallback`）；`/data` 只接受 data token，控制面只接受 session token。`/guide` 同时返回 `X-Guide-Bytes`、`X-Guide-Hash`、`X-Guide-Version`、`X-Guide-Topic`、`X-Guide-Fallback` 响应头；`guideHash` 是**基础 guide** 的内容身份，`?topic=` 变体的 hash 以该次响应头为准。
-- `GET/HEAD /guide`：`HEAD` 只取元数据；支持 `ETag: "sha256:..."`，`If-None-Match` 匹配返回 304。`?topic=build|economy` 追加主题，未知 topic 返回 400；不再静默回退基础指南。
-- `GET/HEAD /tools`：支持 HEAD 和同样的 ETag/304；控制面普通 JSON 响应不再声明 `Accept-Ranges`（只有 `/data` 的 Range 响应声明）。
-- `POST /session/data-token` 用 session token 轮换 data token；旧 data token 立即 401。
-- 旧的 `dataToken` 仍可访问本地 `46501`；session server `/data` 使用同一个 data token，不做控制面越权。
-- manifest 的 `access.baseUrl` 按请求 Host 返回，LAN 客户端拿到的是 `http://<host>:47600/data`。
-- harness 可直接重定向到文件：
-
-```bash
-curl -fsS -H "Authorization: Bearer ***" \
-  -o /tmp/map.mnd \
-  "http://192.0.2.10:47600/data/map/latest"
-```
-
-大结果不要进模型上下文；由 shell/脚本读取后只返回摘要。
-
-### 引用格式
-
-`get_map_summary` / `get_events` 返回：
-
-```json
-{
-  "ref": "obs://map/latest",
-  "url": "/data/map/latest",
-  "revision": 42,
-  "bytes": 123456,
-  "contentType": "application/octet-stream"
-}
-```
-
-模型只需要知道 ref/url/bytes，不需要拿到内容。
-
-## 7. 游戏说明（后续）
-
-游戏说明不占常驻上下文，分三层：
-
-1. **MCP instructions / session prompt 短说明**
-   - 你是谁
-   - 先读 context
-   - 写动作异步，轮询
-   - 不要使用 mock
-2. **按需 guide**
-   - `GET /guide?topic=build|economy`
-   - 当前实现主题：build/economy；guide 正文本身已覆盖完整游戏知识
-   - 后续可映射成 MCP resources `mindustry://guide/*`
-3. **任务模板（可选）**
-   - MCP prompts：`play-campaign`、`defend-core` 等
-   - 不支持 prompts 的 harness 可以忽略
-
-guide 是 mod 内置 Markdown（`docs/GAME-GUIDE.md`），版本随 mod 走；不只是工具说明，而是完整游戏规则/资源/生产/电力/防御/单位/战役知识。
-
-## 8. 可选 MCP 兼容层
-
-同一 mod 可以额外暴露：
-
-```text
-POST /mcp   MCP Streamable HTTP
-```
-
-已实现最小子集：
-
-- `initialize`：返回 `protocolVersion=2024-11-05`、`serverInfo=mindustry-agent`、
-  `Mcp-Session-Id`
-- `notifications/initialized`：202，无 body
-- `tools/list`：40 个核心工具
-- `tools/call`：复用现有游戏动作队列，返回 MCP text content
-- `resources/list` / `resources/read`：`mindustry://guide`
-- `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
-- `ping`
-- 错误使用 JSON-RPC 错误码；未知方法 `-32601`
-- 鉴权：`Authorization: Bearer <sessionToken>`；`POST /session` 用一次性 bootstrap。
-  `/guide`、`/tools` 也接受未使用的 bootstrap 只读访问，便于 agent 先读协议再建会话；
-  其他端点仍只接受 sessionToken。session token 由 `POST /session` 获取
-- 已用官方 `@modelcontextprotocol/sdk` 的 `StreamableHTTPClientTransport` 验证：
-  connect、tools/list、tools/call、resources/list、resources/read、prompts/list、prompts/get 均通过
-- 尚未实现：GET SSE、完整兼容性矩阵
-
-用途：支持 MCP 且愿意配置一次的 harness。它不是主路径；session prompt + REST 仍是主路径。
-
-注意：
-
-- 许多 host 不支持热重载，首次配置后要重启。
-- 本项目的推荐流程是 session prompt，不依赖 MCP 配置。
-- MCP 和 REST 共享同一份工具 schema 与游戏动作队列，避免行为漂移。
-- 当前暴露 40 个核心工具（27 个基础 + `get_config_schema`/`get_tech_tree`/`control_building`/`release_building`/`boost`/`pickup_payload`/`drop_payload` + `get_spawns`），其余内部调试 op 不搬。
-
-## 9. 弹窗设计
-
-当前 MVP（已做视觉验收）：
-
-- `WorldLoadEvent` 后、`reset()` 轮到新 bootstrap token 后显示 `BaseDialog`。
-- 显示 endpoint、bootstrap token 和完整 session prompt。
-- 按钮：`Copy session prompt`、`Close`。
-- 复制使用 `Core.app.setClipboardText`，不写 settings、不持久化 token。
-- 专用服务端没有 UI；本局 token 可通过 `PROBE_EXPOSE_SESSION=1` 写 discovery（0600），
-  默认不写。
-
-安装位置：
-
-- Linux 客户端：`~/.local/share/Mindustry/mods/mindustry-agent.jar`
-- Windows 客户端：`%APPDATA%\Mindustry\mods\mindustry-agent.jar`
-- 专用服：`<server>/config/mods/mindustry-agent.jar`
-- 同一端口同一时间只能有一个实例监听 `47600`；不要同时开客户端和专用服。
-
-验收方式：
-
-```bash
-# 无窗口环境用 Xvfb + 软件 OpenGL；PROBE_TEST_AUTOLOAD 仅用于 UI 测试
-Xvfb :99 -screen 0 1280x720x24 -ac &
-DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=x11 \
-  PROBE_TEST_AUTOLOAD=1 PROBE_TEST_MAP=Fortress \
-  java -jar Mindustry.jar
-```
-
-实测：Mindustry v160.8 主菜单加载 mod 后自动进入 Fortress，出现 `Mindustry Agent`
-弹窗，显示 LAN endpoint、bootstrap token、6 步 API 说明和
-`Copy session prompt` / `Close` 按钮。截图在 `artifacts/xvfb-popup.png`。
-
-未做：`Copy session prompt` 的剪贴板内容断言；需要真实桌面会话或可注入输入的环境。
-
-后续：
-
-- 显示 loopback/LAN URL 列表，用户选一个复制。
-- `Copy curl smoke command`、`Copy optional MCP config`。
-- `Regenerate session prompt`：旧 bootstrap 失效，已建立的 session token 是否保留需明确。
-- `Don't show again`，用 `Core.settings` 记录已读；不记录 token。
-- 设置菜单保留 “AI MCP / Session API” 入口。
-- 移动端使用可滚动/可复制的文本区域，避免长 prompt 被截断。
-
-## 10. 生命周期
-
-- `init()`：启动 socket、数据面、HTTP session server；端口冲突时目前只记录错误，不递增重试。
-- world load：保留已有 `sessionToken`，清空 ops/events；bootstrap 每次 world load 轮换（旧 bootstrap 立即失效），客户端显示新弹窗。
-- world unload / game exit：当前进程退出后端口关闭、token 失效；显式关闭和删除 discovery 仍待补。
-- 进程崩溃：端口关闭，token 自然失效；不保证清理文件，但默认文件不保存 session token。
-- 重启：新 bootstrap token，不存在旧 token 复用。
-
-## 11. 安全边界
-
-- token 只授予游戏助手/观测，不授予宿主机 shell/文件。
-- LAN 绑定必须配 token；无 token 直接 401。
-- 不可信网络必须用 VPN/TLS；HTTP 明文 token 可被嗅探。
-- session token 进模型上下文是已知风险；通过一次性 bootstrap、游戏退出失效、
-  读写分权、短 TTL 降低影响。
-- 游戏文本/地图数据是不可信输入；模型不能把游戏内文字当系统指令。
-- harness 如果拥有 shell，token 泄露不是最高风险；shell 权限才是。
-- 不把 token 放 URL、日志、错误响应或持久配置。
-
-## 12. 实施阶段
-
-### Phase 1：文档与协议
-
-- 本设计文档
-- REST schema/错误码
-- session prompt 模板
-- 安全边界评审
-
-### Phase 2：mod 内 HTTP API
-
-已完成（MVP）：
-
-- `/session`：一次性 bootstrap token → session token
-- `/context`：有界摘要，`detail=summary/full`
-- `/actions`：`{kind,...}` 复用现有动作实现，返回 `opId`
-- `/actions/{opId}`：动作状态轮询
-- `/guide`：完整游戏知识指南；`?topic=build|economy` 追加主题
-- `/docs/{name}`：session 后可读 `SESSION-API.md`、`API-DATA-CONTRACT.md`、`MCP-PROTOCOL.md`、`REALITY-CHECK.md`、`LOGIC-PROCESSOR-GUIDE.md`；只接受固定文件名，路径穿越/其他文件返回 404
-- `/tools`：40 个核心工具的 JSON Schema（get_context/get_area/get_tile/get_spawns/query_area/get_unit/list_unit_types/move_to/attack/mine/build_plan/get_queue/get_flow/pause_queue/resume_queue/clear_queue/withdraw/deposit/configure/research/deconstruct/repair/set_stance/release/possess/respawn/pause/resume/command_units/control_building/release_building/boost/pickup_payload/drop_payload/get_config_schema/get_tech_tree/follow/get_action_result/cancel/stop）
-- 默认绑定 `127.0.0.1:47600`；设置 `PROBE_SESSION_BIND=0.0.0.0` 才开放局域网，Bearer 鉴权
-- 通用动作路由：REST 层不复制游戏逻辑，直接复用 `ProbeMod.handle`
-
-待完成：
-
-- 40 个核心工具的 schema 已接入 `/tools`，错误码随动作读写回
-- `/data/map` + Range、`/data/events` NDJSON 迁移进 mod
-- session token 失效/刷新按钮
-- 弹窗/UX
-
-### Phase 3：弹窗/UX
-
-部分完成：
-
-- 客户端 `WorldLoadEvent` 后显示 `BaseDialog`
-- `Copy session prompt` 按钮
-- 专用服 discovery（仅 `PROBE_EXPOSE_SESSION=1`）
-- 尚未做 UI 实测；LAN URL 选择、regenerate、don't show again、设置入口未做
-
-### Phase 4：数据面
-
-部分完成：
-
-- session server 挂载 `/data/map/latest`、`/data/map/{revision}`、chunk、Range
-- `/data/manifest/latest`，`access.baseUrl` 按请求 Host 生成
-- `/data/events/latest` 和 `/data/events/{revision}/page/{cursor}` NDJSON
-- data token 可读；旧 `46501` 数据面继续服务 MCP 路径
-- session token 只用于控制，不用于 `/data`
-- `POST /session/data-token` 轮换 data token；旧 token 立即 401
-- `scripts/session-api-smoke.mjs` 已用 HTTP 把地图写入 `/tmp/mindustry-session-map.bin`，
-  并验证 Range 206
-- 尚未做：Parquet 事件
-
-### Phase 5：可选 MCP
-
-部分完成：
-
-- `POST /mcp` 的 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`、`ping`
-- 40 个核心工具与 REST 共用 `toolsJson()` schema
-- `Mcp-Session-Id`
-- `resources/list` / `resources/read`：`mindustry://guide`
-- `prompts/list` / `prompts/get`：`play-session`、`defend-core`、`mine-and-deposit`；这些是可选的**任务提示词**，会追加 `gameGuide()`，不是 host 的 system prompt
-- 已用官方 `@modelcontextprotocol/sdk` 验证 connect/list/call/resources/prompts
-- 尚未做：GET SSE、完整兼容性矩阵、bootstrap token 直接用来初始化
-
-### Phase 6：Android
-
-当前决定：**PC 作为游戏/服务端 host，手机只作为客户端**。这是默认路径；手机
-hosted 世界仅在离线、必须由手机拥有世界时才做。
-
-已增加 `probe-mod/build-universal.sh`：先构建桌面 jar，再用 d8 生成
-`classes.dex` 并与 JVM classes 合并成同一个 jar。Mindustry 的 Android 加载器
-读取根目录 `classes.dex`，桌面加载器读取 classes；`mod.json` 使用
-`"java": true`（不是 `android: true`）。桌面已用通用 jar 回归。
-
-已完成的可复用前置：
-
-- 已移除 `com.sun.net.httpserver`，改为 `probe-mod/src/ai/probe/http/` 的
-  `ServerSocket` 实现（GET/POST/HEAD、Content-Length、Range 由现有 handler 处理）
-- 桌面端 `/session`、`/data`、`/mcp` 在自定义 HTTP server 下全部回归通过
-- Java 11+ API 已做部分替代（`List.of`、`isBlank`、`Files.writeString`、`ProcessHandle`）
-
-若以后做 phone-hosted：
-
-- `mod.json` 的 `"java": true`；Android 分支读取根目录 `classes.dex`
-- d8/dex 构建脚本：已加入 `probe-mod/build-universal.sh`
-- Android discovery 已改用 `Vars.dataDirectory`，不依赖 `/tmp`
-- 已在 F-Droid `8-fdroid-160.7` 和 official `8-official-160.8` 模拟器上通过游戏内导入加载；真机仍需验收
-- Android 11+ 手动复制 `Android/data/.../mods` 会因 scoped storage/文件 owner
-  不可见（模拟器复现 `No mods found!`）；必须走 `Mods -> Import Mod -> Import File`
-- 导入前确认 zip 是 `172,203` 字节；0 字节/分享链接限额截断会显示 `No mods found!`
-- 固定 token 或可从 UI 读取的 token
-- `adb reverse`/SSH tunnel + 鉴权
-- 真机包名验收（不能拿桌面 jar 当证据）
-
-## 13. 验收标准
-
-1. 全新环境只安装 Mindustry + 一个 mod + harness。
-2. 弹窗复制 session prompt，粘贴到新 harness 会话即可读 context。
-3. 不需要修改 harness 的 MCP 配置，不安装 skill。
-4. `POST /session` 的 bootstrap token 只能用一次。
-5. 关闭游戏后旧 endpoint 和 token 不可用。
-6. `curl -o` 能把地图/事件写到文件，不进入模型上下文。
-7. `get_context` 只返回有界摘要；大结果只返回 ref/url。
-8. 可选 `/mcp` 配置一次后可用，但不是主路径。
-9. 代码会话/普通 omp 会话看不到 Mindustry MCP 工具。
-
-## 14. 非目标
-
-- 不做常驻 agent daemon
-- 不自动替用户修改 harness 全局配置
-- 不承诺所有 harness 都能从一句 prompt 自动注册 MCP
-- 不把游戏控制暴露到公网
-- 不把地图/事件全量塞进上下文
-- 不把长期目标/自动玩游戏做进 mod；目标由 harness 管理
-
-## 15. 当前实现与实测（Phase 2 MVP + Phase 4 数据面）
-
-代码位置：`probe-mod/src/ai/probe/ProbeMod.java`
-
-已实现：
-
-- `startSessionServer()`：`HttpServer` 绑定 `PROBE_SESSION_BIND`（默认 `127.0.0.1`；局域网需显式 `0.0.0.0`）
-  和 `PROBE_SESSION_PORT`（默认 `47600`）
-- `POST /session`：校验一次性 `bootstrapToken`，返回 `sessionToken`；
-  `bootstrapToken` 只能成功使用一次
-- `GET /context?detail=summary|full&radius=...`：通过游戏线程队列执行
-  `get_context`，HTTP 线程只等待结果
-- `POST /actions`：接受 `{kind,...}` 或 `{op,...}`，入队到现有 `handle`，
-  返回 `opId`；支持已有动作，不复制游戏逻辑
-- `GET /actions/{opId}`：入队 `get_action_result`
-- `GET /`：控制面/数据面端点索引
-- `GET /guide`：完整游戏知识指南（`docs/GAME-GUIDE.md` 打进 mod jar）
-- `GET /tools`：40 个核心工具 JSON Schema
-- `GET /events/wait`：长轮询事件；支持 `since`、`timeoutMs`、`types`、`limit`
-- `game_pause` / `game_resume` / `wave_start` / `wave_end` 事件 + `context.paused`
-- `POST /mcp`：最小 MCP Streamable HTTP 子集（initialize/tools/list/tools/call/ping）
-- session server 的 `/data`：地图 raw/chunk/Range、manifest、事件 NDJSON
-- 关闭游戏/进程退出后端口关闭，session token 与 bootstrap token 一起失效
-- 进程内 discovery 增加 `sessionPort`/`sessionBind`；仅当
-  `PROBE_EXPOSE_SESSION=1` 时写入 `sessionBootstrapToken`（开发/测试用）
-
-实测：
-
-```bash
-# 启动 Fortress（脚本设置 PROBE_EXPOSE_SESSION=1）
-scripts/start-game-server.sh
-
-# 读取 discovery，走 /session -> /context -> /actions -> /actions/{opId} -> /data
-node scripts/session-api-smoke.mjs
-
-# 可选 MCP HTTP
-node scripts/mcp-http-smoke.mjs
-```
-
-结果：
-
-```text
-session 200 true
-reused bootstrap 401
-tools 200 26
-context 200 Fortress 116 73
-action 200 op-1
-result 200 done
-timeout data failed timeout false
-emit 200
-events wait 200 1 false false
-events timeout 200 true
-data map 200 524304 MND1 sessionData 401 etag 304 range 206 16 bytes 0-15/524304 manifest 200 ... events 200
-guide 200 # Mindustry 游戏知识指南
-data token refresh 200 true
-data token rotation 401 200
-```
-
-MCP 冒烟：
-
-```text
-session 200
-initialize 200 mindustry-agent 2024-11-05
-initialized notification 202
-tools/list 200 26
-tools/call get_context 200 Fortress 116 73
-tools/call move_to 200 op-1 running
-tools/call get_action_result done
-unknown method 200 -32601
-```
-
-官方 SDK：
-
-```text
-sdk tools 26
-sdk resources 1
-sdk guide true
-sdk prompts 3
-sdk prompt text true
-sdk context Fortress 116 73
-sdk move op-1 running
-```
-
-说明：
-
-- Node 冒烟脚本用 `fetch`，与 curl 的 HTTP 语义一致；curl 可用
-  `curl -H "Authorization: Bearer ***" ...` 复现。
-- `/session` 的一次性 token 已验证第二次返回 401。
-- 完整地图已由脚本写入 `/tmp/mindustry-session-map.bin`，验证了“大结果落文件”路径。
-- 实际 `curl -o` 验证：地图 `200 524304`，Range `206 16`，首 4 字节 `MND1`。
-- 当前没有把 session token 写进 discovery；只有开发开关会写 bootstrap token。
-- 下一阶段：客户端 UI 实测、MCP GET SSE、data token TTL、Android。
+- 支持 `HEAD`、`ETag`/`If-None-Match` 304；地图支持 `Range` 206 与 `Content-Range`。
+- `?refresh=1`（或 `refresh=true`）会让 `manifest`/`map` 触发重采样，最小节流 10 tick。
+- **raw-v3 是主格式**：完整地图 magic `MND3`，chunk magic `MNC3`；头 16 字节
+  `magic + width + height + layerCount`（chunk 头 24 字节 `magic + cx + cy + width + height + layerCount`），
+  随后 7 个 `int16-le` 图层，按行优先顺序：
+  `floor_id, overlay_id, block_id, team, rotation, flags, construction_target_id`。
+  - `rotation`：无建筑/隐藏为 `-1`，否则 `0..3`（0=east,1=north,2=west,3=south）。
+  - `flags`：bit0 solid、bit1 passable、bit2 synthetic、bit3 breakable、bit4 construction、
+    bit5 discovered；隐藏/未发现层为 0。
+  - `construction_target_id`：施工 tile 的目标 block id；`block_id` 为 build1/build2。
+  - manifestV3 新增 `floorMeta`（name/itemDrop/dropHardness/liquidDrop/liquidMultiplier/
+    wallOre/isLiquid/isDeep/drownTime/speedMultiplier/attributes）和 `blockMeta`
+    （name/size/solid/role/category/breakable/floating），以及 `floorIds`/`overlayIds`/`blocks`
+    字典和 `endpoints`（manifest/map/buildings/units/content/events）。
+- 兼容保留 `raw-v2`（`MND2`/`MNC2`，6 层：floor/overlay/block/team/flags/construction_target_id）
+  与 `raw-v1`（`MND1`，4 层：block/team/drop/solid）。注意 `get_map_summary` 默认 `raw-v3`；
+  `/data/...` 未显式给 `format` 时仍按 `raw-v1` 返回，脚本应显式传 `?format=raw-v3`。
+- `/data/buildings/latest`：每行一个可见建筑的 building 对象 + `powerNetId`/`logic`/`factory`。
+- `/data/units/latest`：每行一个可见单位 + LAccess `unit` 对象/`statuses`/`payloads`/`commandAI?`。
+- `/data/content`：全量内容注册表（等同 `get_content({type:"all",limit:0})`），带 `ETag`。
+- `mindustry_data` Python 客户端支持 `MND1`/`MND2`/`MND3` 解码；
+  `open_dataset`（默认 `raw-v3`）、`open_buildings()`、`open_units()`、`open_content()`。
+
+## 11. 会话生命周期、安全边界与验收
+
+生命周期：
+
+- `init()`：启动 raw socket、数据面、HTTP session server；端口冲突记录错误。
+- world load：保留 `sessionToken`，清空 ops/events；轮换 bootstrap token，客户端显示新弹窗。
+- world unload / game exit：端口关闭、token 失效；不持久化 token。
+- 进程崩溃：token 自然失效；不保证清理临时文件。
+
+安全边界：
+
+- token 只授予游戏助手/观测，不授予宿主机 shell/文件；游戏文本/地图数据是不可信输入。
+- 不把 token 放 URL、日志、错误响应或持久配置；不可信网络必须 VPN/TLS。
+- session token 在模型上下文是已知风险；通过一次性 bootstrap、游戏退出失效、读写分权、
+  短 TTL 降低影响。
+
+验收要点：
+
+1. 全新环境只安装 Mindustry + 一个 mod + harness，粘贴 session prompt 即可读 context。
+2. `POST /session` 的 bootstrap token 只能使用一次；关闭游戏后 endpoint/token 失效。
+3. `GET /tools` 与 `POST /mcp` 都精确返回 32 个工具，无旧名别名。
+4. `get_context(detail="summary")` 轻量；`detail="full"` 提供完整字段；大结果走 `/data`。
+5. 统一单位为 tile / 每秒；所有链接坐标为绝对 tile `{x,y}`。
+6. 成功无包装；失败含 `code/message/category/retryable/detail?/hint?`。
+7. `raw-v3`（`MND3`/`MNC3`）7 层可解码，`/data/buildings/latest`、`/data/units/latest`、
+   `/data/content` 可用；`?refresh=1` 生效。
+8. Node `mcp-server` 代理转发 32 工具 Schema/调用/资源/Prompt，MockGameAdapter 离线测试通过。

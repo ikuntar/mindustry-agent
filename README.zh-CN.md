@@ -18,14 +18,17 @@
 - `docs/` —— 游戏指南、API 契约、逻辑处理器指南、harness 接入和设计记录
 - `scripts/` —— 本地构建、服务器、冒烟测试和发布辅助脚本
 
-有两套相关但不同的工具面：
+有两套相关工具面，二者都暴露同一套 v2 契约：
 
 ```text
-session API:  mod 在 /tools 和 /mcp 暴露的 40 个工具
-Node MCP:     独立的 mcp-server 包（mock/stdio 开发面），27 个工具
+session API:  mod 在 /tools 和 POST /mcp 暴露的 32 个工具
+Node MCP:     到 Mod /mcp 或 raw-socket mcp_* op 的薄 stdio 代理；
+              MockGameAdapter 仅用于离线测试，并已对齐 32 个工具
 ```
 
-session API 是游戏内助手使用的产品路径。Node MCP 包适合协议测试和 host 接入。
+session API 是游戏内助手使用的产品路径。本版是 Clean Break：16 个读工具、7 个异步写工具
+（`async:true`，可选 `waitMs`）、9 个同步写工具（`async:false`），不保留旧工具名别名。
+Node MCP 包无损转发 mod 的工具 Schema、结果、错误、资源与 Prompt，不再手工重映射字段。
 
 ## 环境要求
 
@@ -93,14 +96,18 @@ scripts/start-ground-zero-server.sh
 mod 会启动一个带认证的 HTTP 控制面：
 
 ```text
-POST /session      一次性 bootstrap -> sessionToken
-GET  /context      有界的游戏上下文
-GET  /guide        游戏知识指南
-GET  /tools        40 个工具 schema
-POST /actions      {kind: ...} -> opId
-GET  /actions/{id} 轮询动作状态
+POST /session      一次性 bootstrap -> sessionToken + dataToken
+GET  /context      有界的游戏上下文（detail=summary|normal|full）
+GET  /capabilities 当前助手身体能力
+GET  /content      内容注册表（blocks/units/items/liquids）
+GET  /guide        游戏知识指南；支持 HEAD/ETag
+GET  /tools        精确 32 个 v2 工具 schema 与 annotations
+POST /actions      {op|kind, ...} -> 直接 JSON 或 {async:true, opId}
+GET  /actions/{id} 动作状态（等价 get_action_status）
 GET  /events/wait  有界长轮询
-GET  /data/...     只读地图/事件数据面
+POST /mcp          Streamable HTTP MCP 子集
+DELETE /mcp        关闭 MCP session
+GET  /data/...     raw-v3 地图/事件 + buildings/units/content 数据面
 ```
 
 默认只监听：
@@ -121,6 +128,21 @@ PROBE_SESSION_BIND=0.0.0.0 scripts/start-game-server.sh
 Authorization: Bearer <bootstrap>
 ```
 
+契约要点：
+
+- **统一单位**：所有坐标、距离、半径、射程、溅射、hitSize 用 tile；功率/流量/产出用
+  每秒（`/s`）；旋转为逆时针 `0..3`；PowerNode/ItemBridge/MassDriver/LogicBlock 的
+  links 用绝对 tile `{x,y}`。
+- **双通道上下文**：`initialize.instructions` < 1.5 KB；完整知识按需读
+  `mindustry://guide/quickstart`、`mindustry://guide/mechanics`、`mindustry://guide/logic`、
+  `mindustry://docs/data-contract`。
+- **统一响应契约**：成功直接返回数据（无 `{ok:true,data}` 包装）；失败返回
+  `{code,message,category,retryable,detail?,hint?}`（`ErrorCatalog` 分类）。写工具支持
+  只写的 `idempotencyKey`。
+- **数据面**：`raw-v3`（`MND3`/`MNC3`，7 层含 `rotation`，manifest 含
+  `floorMeta`/`blockMeta`，`?refresh=1`），以及 `/data/buildings/latest`、
+  `/data/units/latest`、`/data/content`。
+
 session token 与 raw probe token、只读 data token 是分开的。不要把任何 token 放进公开 issue、截图或聊天消息。
 
 端点细节见 [docs/SESSION-API.md](docs/SESSION-API.md)，返回字段见 [docs/API-DATA-CONTRACT.md](docs/API-DATA-CONTRACT.md)。
@@ -138,7 +160,10 @@ session token 与 raw probe token、只读 data token 是分开的。不要把�
 
 ## MCP
 
-Node 包提供 MCP/stdio 开发面：
+Node 包是真实游戏的薄 stdio 代理：转发到 mod `POST /mcp`（HTTP 模式）或 raw-socket
+`mcp_*` op（`mcp_meta`、`mcp_call`、`mcp_read_resource`、`mcp_get_prompt`），完整保留
+32 工具 Schema、annotations、错误、资源与 Prompt，不做字段重映射。`MockGameAdapter`
+保留用于离线协议测试，并对齐同一套 32 工具。
 
 ```bash
 cd mcp-server
@@ -152,9 +177,14 @@ npm test
 ```bash
 scripts/mindustry-mcp --check
 MINDUSTRY_AI_ADAPTER=probe npm run host-smoke
+# 或转发到 session 端点
+MINDUSTRY_SESSION_URL=http://127.0.0.1:47600 MINDUSTRY_BOOTSTRAP_TOKEN=*** \
+  scripts/mindustry-mcp
 ```
 
-默认 adapter 是 mock。设置 `MINDUSTRY_AI_ADAPTER=probe` 可通过 probe discovery 文件连接真实游戏。
+默认 adapter 是 mock。设置 `MINDUSTRY_AI_ADAPTER=probe` 可通过 probe discovery 文件代理
+真实游戏；设置 `MINDUSTRY_SESSION_URL` 可代理 mod `/mcp` 端点。`MockGameAdapter` 保持为
+离线测试路径。
 
 Claude Code/Desktop、Codex、OpenCode、omp 和 Hermes 的配置示例见 [docs/HARNESS-INTEGRATION.md](docs/HARNESS-INTEGRATION.md)。
 
@@ -208,7 +238,8 @@ scripts/release.sh
 - 专用服务器没有战役 UI；类似战役的 fixture 会显式加载 sector rules。
 - 手机托管游戏 session 和完整 Android 真机验证尚未完成。
 - 一些长时间/战役场景和跨区域物流不在当前范围内。
-- Java mod 是一个较大的单文件源码，API 稳定前有意保持可审计的小规模。
+- Java mod 已拆分到 `probe-mod/src/ai/probe/`（`ProbeMod.java` 仍是最大的调度/状态文件），
+  API 稳定前保持便于审计的规模。
 
 ## 许可证
 
