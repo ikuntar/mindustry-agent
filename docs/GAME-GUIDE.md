@@ -150,7 +150,7 @@ Serpulo 常见物品：
 `parameters.itemsPerSecond` 是静态带速；实际运输还受路线、队列和下游接货影响。
 
 传送带和管道有方向；建造时 rotation 必须正确。Serpulo 的 rotation 顺序是
-顺时针：`0=东，1=南，2=西，3=北`。如果传送带方向反了，整条生产线会反压，
+逆时针：`0=东，1=北，2=西，3=南`。如果传送带方向反了，整条生产线会反压，
 表现为工厂缺料、核心不增长。
 
 ## 6. 生产链
@@ -395,7 +395,7 @@ Serpulo 常见物品：
 - 引擎内部仍是 8 px/tile，但只在服务端换算；客户端不要做 `/8`
 - `team` 是数字 id：`0 derelict`、`1 sharded`、`2 crux`、`3 malis`、`4 green`、
   `5 blue`、`6 neoplastic`，其他是 `team#N`；不要假设敌人永远是 2
-- `rotation`：`0 east`、`1 south`、`2 west`、`3 north`
+- `rotation`：`0 east`、`1 north`、`2 west`、`3 south`
 - 有建筑时 `get_tile.outputTile` 给出当前朝向的下一格；铺带后检查它是否对着空气/墙/自己
 - `get_tile.blockType` 区分 `building`/`breakable_prop`/`replaceable_terrain`/`terrain`；
   `blockBreakable`、`destructible`、`alwaysReplace` 是原始 Block 标志

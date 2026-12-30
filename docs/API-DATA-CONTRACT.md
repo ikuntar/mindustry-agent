@@ -213,7 +213,7 @@ campaign 占领不一定置 `won=true`，优先看 `captured` / `sector.wasCaptu
 - `blockType`：`building`、`breakable_prop`、`replaceable_terrain` 或 `terrain`；
   `blockBreakable`/`destructible`/`alwaysReplace` 是原始 Block 标志；
 - `team`：数字 id，`-1` 表示未知/隐藏；
-- `rotation`：`0=east, 1=south, 2=west, 3=north`；有建筑时 `outputTile` 是当前朝向的下一格，
+- `rotation`：`0=east, 1=north, 2=west, 3=south`；有建筑时 `outputTile` 是当前朝向的下一格，
   多格建筑 `entity.x/y` 是中心，`tileX/tileY` 是原点；动作目标接受任意覆盖格，`build_plan` 的 placement 用原点；
   可用于检查传送带/管道是否对着空气、墙或自己；
 - `drop`：该 tile 的**地板矿 overlay**，与 `block` 占用无关；`""` 表示无矿；
@@ -719,7 +719,7 @@ HTTP 层：
 
 ## 9. 枚举速查
 
-- rotation：`0 east / 1 south / 2 west / 3 north`
+- rotation：`0 east / 1 north / 2 west / 3 south`
 - control.mode：`unit | building`
 - payload.type：`unit | block | payload`
 - action.status：`queued | running | done | failed | cancelled`
