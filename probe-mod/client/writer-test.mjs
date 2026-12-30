@@ -45,7 +45,7 @@ function send(op, args = {}) {
         reject(error);
       },
     });
-    socket.write(JSON.stringify({ id, op, ...args }) + "\n");
+    socket.write(JSON.stringify({ id, op, token: discovery.token, ...args }) + "\n");
   });
 }
 

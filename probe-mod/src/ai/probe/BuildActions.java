@@ -1,146 +1,51 @@
 package ai.probe;
 
 import arc.Events;
-import arc.files.Fi;
-import arc.Core;
-import arc.scene.ui.CheckBox;
-import arc.scene.ui.Label;
-import arc.scene.ui.TextArea;
-import arc.scene.ui.TextField;
-import arc.math.Mathf;
-import arc.math.geom.Geometry;
 import arc.math.geom.Point2;
-import arc.math.geom.Position;
 import arc.math.geom.Vec2;
-import arc.struct.Seq;
-import arc.util.Log;
-import arc.util.Time;
 import arc.util.serialization.Jval;
 import mindustry.Vars;
-import mindustry.ai.UnitCommand;
-import mindustry.ai.UnitStance;
-import mindustry.ai.types.CommandAI;
-import mindustry.entities.units.BuildPlan;
-import mindustry.entities.units.UnitController;
-import mindustry.game.EventType;
-import mindustry.game.Gamemode;
-import mindustry.game.Team;
-import mindustry.game.Rules;
-import mindustry.ctype.UnlockableContent;
 import mindustry.content.Blocks;
 import mindustry.content.TechTree;
+import mindustry.ctype.UnlockableContent;
+import mindustry.entities.units.BuildPlan;
+import mindustry.game.EventType;
+import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.gen.BlockUnitc;
-import mindustry.gen.Payloadc;
-import mindustry.gen.Call;
-import mindustry.gen.Groups;
-import mindustry.gen.Teamc;
-import mindustry.gen.Unit;
-import mindustry.mod.Mod;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
-import mindustry.type.Liquid;
-import mindustry.logic.LAccess;
-import mindustry.logic.Senseable;
-import mindustry.type.LiquidStack;
-import mindustry.type.PayloadStack;
-import mindustry.type.SectorPreset;
-import mindustry.type.UnitType;
-import mindustry.type.Weapon;
-import mindustry.entities.bullet.BulletType;
-import mindustry.ui.dialogs.BaseDialog;
-import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
 import mindustry.world.Block;
 import mindustry.world.Build;
-import mindustry.world.consumers.ConsumePower;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquids;
-import mindustry.world.consumers.ConsumeLiquid;
-import mindustry.world.blocks.power.PowerGenerator;
-import mindustry.world.blocks.power.PowerNode;
-import mindustry.world.blocks.distribution.Conveyor;
-import mindustry.world.blocks.distribution.ItemBridge;
-import mindustry.world.blocks.distribution.BufferedItemBridge;
-import mindustry.world.blocks.defense.Wall;
-import mindustry.world.blocks.defense.turrets.ItemTurret;
-import mindustry.world.blocks.defense.turrets.LiquidTurret;
-import mindustry.world.blocks.logic.LogicBlock;
-import mindustry.world.blocks.production.BeamDrill;
-import mindustry.world.blocks.production.BurstDrill;
-import mindustry.world.blocks.production.Drill;
-import mindustry.world.blocks.production.GenericCrafter;
-import mindustry.world.blocks.production.Pump;
-import mindustry.world.blocks.production.Separator;
-import mindustry.world.blocks.production.WallCrafter;
-import mindustry.core.World;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock;
-import mindustry.world.blocks.ControlBlock;
-import mindustry.world.blocks.storage.CoreBlock;
-import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
-import mindustry.world.blocks.defense.turrets.Turret;
-import mindustry.world.blocks.payloads.Payload;
-import mindustry.world.blocks.payloads.UnitPayload;
-import mindustry.world.blocks.power.PowerGraph;
-import mindustry.world.blocks.payloads.BuildPayload;
-import mindustry.world.blocks.units.UnitFactory;
-import mindustry.world.blocks.units.Reconstructor;
-import mindustry.world.blocks.units.UnitAssembler;
-import mindustry.world.blocks.environment.Floor;
-import mindustry.world.modules.ItemModule;
-import ai.probe.http.HttpExchange;
-import ai.probe.http.HttpServer;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.Enumeration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.ArrayDeque;
+import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.power.PowerNode;
+
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
 
 /** Action handlers split out of the probe command dispatch. */
 final class BuildActions {
+    private static final int MAX_DECONSTRUCT_AREA_DIM = 64;
+    private static final int MAX_DECONSTRUCT_AREA_CELLS = 4096;
+    private static final int MAX_DECONSTRUCT_TARGETS = 256;
+
     private final ProbeMod mod;
 
     BuildActions(ProbeMod mod) {
         this.mod = mod;
     }
 
-    void handleWithdrawDeposit(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
+    private boolean requireLiveAssistant(ProbeMod.Command command) {
+        if (mod.assistant == null || mod.assistant.dead || !mod.assistant.isValid()) {
+            mod.replyError(command, "no_assistant", "Assistant is not spawned or is dead");
+            return false;
         }
+        return true;
+    }
+
+    void handleWithdrawDeposit(ProbeMod.Command command, Jval request, String op) {
+        if (!requireLiveAssistant(command)) return;
         Jval target = request.get("target");
         if (target == null) target = request;
         Building building = mod.findBuilding(target);
@@ -164,6 +69,10 @@ final class BuildActions {
             return;
         }
         int amount = request.getInt("amount", 0);
+        if (amount <= 0) {
+            mod.replyError(command, "bad_request", "amount must be a positive integer");
+            return;
+        }
         if ("withdraw".equals(op)) {
             if (mod.assistant.stack != null && mod.assistant.stack.amount > 0 && mod.assistant.stack.item != item) {
                 mod.replyError(command, "hand_busy", "Assistant is carrying " + mod.assistant.stack.item.name
@@ -175,15 +84,20 @@ final class BuildActions {
                 mod.replyError(command, "item_not_found", "Target building has no " + item.name);
                 return;
             }
-            int capacity = mod.assistant.maxAccepted(item) - (mod.assistant.stack == null ? 0 : mod.assistant.stack.amount);
+            // Unit.maxAccepted(item) already returns itemCapacity() - stack.amount.
+            int capacity = mod.assistant.maxAccepted(item);
             int taken = Math.min(Math.min(amount, available), Math.max(0, capacity));
             if (taken <= 0) {
                 mod.replyError(command, "hand_full", "Assistant has no capacity for " + item.name);
                 return;
             }
-            building.removeStack(item, taken);
-            mod.assistant.addItem(item, taken);
-            mod.reply(command, Jval.newObject().put("item", item.name).put("amount", taken));
+            int actualTaken = building.removeStack(item, taken);
+            if (actualTaken <= 0) {
+                mod.replyError(command, "item_not_found", "Target building has no " + item.name);
+                return;
+            }
+            mod.assistant.addItem(item, actualTaken);
+            mod.reply(command, Jval.newObject().put("item", item.name).put("amount", actualTaken));
         } else {
             if (mod.assistant.stack == null || mod.assistant.stack.amount <= 0 || mod.assistant.stack.item != item) {
                 mod.replyError(command, "item_not_carried", "Assistant is not carrying " + item.name);
@@ -200,14 +114,10 @@ final class BuildActions {
             if (mod.assistant.stack.amount <= 0) mod.assistant.clearItem();
             mod.reply(command, Jval.newObject().put("item", item.name).put("amount", moved));
         }
-        return;
     }
 
     void handleConfigure(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         Building building = mod.findBuilding(request);
         if (building == null) {
             mod.replyError(command, "building_not_found", "No target building");
@@ -223,11 +133,17 @@ final class BuildActions {
         }
         Object value;
         try {
-            value = mod.configValue(request.get("value"), building);
+            value = mod.configValue(request.get("value"), building.block, building);
         } catch (ProbeMod.ConfigValueException error) {
             mod.replyError(command, error.code, error.getMessage());
             return;
         }
+        boolean powerLinkToggle = building instanceof PowerNode.PowerNodeBuild
+                && value instanceof Integer
+                && building.power != null
+                && building.power.links != null;
+        int togglePos = powerLinkToggle ? (Integer) value : -1;
+        boolean wasLinked = powerLinkToggle && building.power.links.contains(togglePos);
         try {
             building.configured(mod.assistant, value);
         } catch (RuntimeException e) {
@@ -235,7 +151,15 @@ final class BuildActions {
             return;
         }
         Object applied = building.config();
-        if (!mod.configEquals(value, applied)) {
+        if (powerLinkToggle) {
+            boolean nowLinked = building.power != null
+                    && building.power.links != null
+                    && building.power.links.contains(togglePos);
+            if (nowLinked == wasLinked) {
+                mod.replyError(command, "configure_rejected", "Power node link did not change");
+                return;
+            }
+        } else if (!mod.configEquals(value, applied, building)) {
             mod.replyError(command, "configure_rejected", "Building did not apply the requested config");
             return;
         }
@@ -244,27 +168,19 @@ final class BuildActions {
                 .put("x", building.tileX())
                 .put("y", building.tileY())
                 .put("config", mod.jsonConfig(applied)));
-        return;
     }
 
     void handlePauseQueueResumeQueue(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         boolean pause = "pause_queue".equals(op);
         mod.assistant.updateBuilding(!pause);
         Jval result = mod.buildQueueJson();
         result.put("paused", pause);
         mod.reply(command, result);
-        return;
     }
 
     void handleClearQueue(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         String mode = request.getString("mode", "all");
         if (!mode.equals("all") && !mode.equals("build") && !mode.equals("deconstruct")) {
             mod.replyError(command, "bad_request", "mode must be all, build, or deconstruct");
@@ -274,7 +190,7 @@ final class BuildActions {
             mod.replyError(command, "bad_request", "removePartial is not allowed; use deconstruct for construction sites");
             return;
         }
-        java.util.List<BuildPlan> kept = new java.util.ArrayList<>();
+        List<BuildPlan> kept = new ArrayList<>();
         Jval cleared = Jval.newArray();
         Jval sites = Jval.newArray();
         for (BuildPlan plan : mod.assistant.plans()) {
@@ -311,14 +227,10 @@ final class BuildActions {
                 .put("keptCount", kept.size())
                 .put("removePartial", false)
                 .put("paused", !mod.assistant.updateBuilding()));
-        return;
     }
 
     void handleResearch(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         String name = request.getString("content", request.getString("block", request.getString("unit", "")));
         UnlockableContent content = mod.findResearchable(name);
         if (content == null) {
@@ -338,13 +250,17 @@ final class BuildActions {
         }
         if (node != null && node.objectives != null) {
             for (var objective : node.objectives) {
+                if (objective == null) continue;
                 try {
-                    if (objective != null && !objective.complete()) {
+                    if (!objective.complete()) {
                         mod.replyError(command, "objectives_incomplete",
                                 "Tech tree objective is not complete: " + objective.display());
                         return;
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable error) {
+                    mod.replyError(command, "objectives_unknown",
+                            "Tech tree objective could not be evaluated");
+                    return;
                 }
             }
         }
@@ -365,14 +281,10 @@ final class BuildActions {
                 .put("researched", content.unlockedNowHost())
                 .put("spent", mod.stacksJson(cost))
                 .put("parentsUnlocked", 0));
-        return;
     }
 
     void handleDeconstruct(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         if (!mod.assistant.canBuild()) {
             mod.replyError(command, "cannot_build", "Assistant body has buildSpeed <= 0");
             return;
@@ -381,18 +293,30 @@ final class BuildActions {
         Jval area = request.get("area");
         boolean areaSelection = false;
         if (targets == null && area != null && area.isObject()) {
-            int ax = area.getInt("x", Integer.MIN_VALUE);
-            int ay = area.getInt("y", Integer.MIN_VALUE);
+            Jval axVal = area.get("x");
+            Jval ayVal = area.get("y");
             int aw = area.getInt("w", area.getInt("width", -1));
             int ah = area.getInt("h", area.getInt("height", -1));
-            if (aw <= 0 || ah <= 0) {
+            if (axVal == null || !axVal.isNumber() || ayVal == null || !ayVal.isNumber() || aw <= 0 || ah <= 0) {
                 mod.replyError(command, "bad_request", "deconstruct area requires x/y/w/h in tile units");
                 return;
             }
+            if (aw > MAX_DECONSTRUCT_AREA_DIM || ah > MAX_DECONSTRUCT_AREA_DIM
+                    || (long) aw * (long) ah > MAX_DECONSTRUCT_AREA_CELLS) {
+                mod.replyError(command, "bad_request",
+                        "deconstruct area exceeds max size (" + MAX_DECONSTRUCT_AREA_DIM + "x" + MAX_DECONSTRUCT_AREA_DIM + ")");
+                return;
+            }
+            int ax = axVal.asInt();
+            int ay = ayVal.asInt();
+            int startX = Math.max(0, ax);
+            int startY = Math.max(0, ay);
+            int endX = (int) Math.min((long) Vars.world.width(), (long) ax + aw);
+            int endY = (int) Math.min((long) Vars.world.height(), (long) ay + ah);
             targets = Jval.newArray();
             areaSelection = true;
-            for (int yy = ay; yy < ay + ah; yy++) {
-                for (int xx = ax; xx < ax + aw; xx++) {
+            for (int yy = startY; yy < endY; yy++) {
+                for (int xx = startX; xx < endX; xx++) {
                     if (!Vars.world.tiles.in(xx, yy)) continue;
                     Tile candidate = Vars.world.tile(xx, yy);
                     if (candidate == null || candidate.block() == Blocks.air) continue;
@@ -401,20 +325,41 @@ final class BuildActions {
                 }
             }
         } else if (targets == null && request.get("x") != null && request.get("y") != null) {
+            if (!request.get("x").isNumber() || !request.get("y").isNumber()) {
+                mod.replyError(command, "bad_request", "deconstruct x/y must be numeric");
+                return;
+            }
             targets = Jval.newArray().add(Jval.newObject()
-                    .put("x", request.getInt("x", 0))
-                    .put("y", request.getInt("y", 0)));
+                    .put("x", request.get("x").asInt())
+                    .put("y", request.get("y").asInt()));
         }
         if (targets == null || !targets.isArray() || targets.asArray().isEmpty()) {
             mod.replyError(command, "bad_request", "deconstruct requires targets[] or area {x,y,w,h}");
             return;
         }
+        if (!areaSelection && targets.asArray().size > MAX_DECONSTRUCT_TARGETS) {
+            mod.replyError(command, "bad_request", "deconstruct targets exceeds max count (" + MAX_DECONSTRUCT_TARGETS + ")");
+            return;
+        }
         boolean allowPartial = areaSelection || request.getBool("allowPartial", request.getBool("skipMissing", false));
         Jval planned = Jval.newArray();
         Jval skipped = Jval.newArray();
+        List<int[]> toBreak = new ArrayList<>();
+
+        // Pass 1: validate all targets before mutating the build queue.
         for (Jval target : targets.asArray()) {
-            int x = target.get("x").asInt();
-            int y = target.get("y").asInt();
+            if (target == null || !target.isObject()) {
+                mod.replyError(command, "bad_request", "deconstruct target must be an object with numeric x/y");
+                return;
+            }
+            Jval tx = target.get("x");
+            Jval ty = target.get("y");
+            if (tx == null || !tx.isNumber() || ty == null || !ty.isNumber()) {
+                mod.replyError(command, "bad_request", "deconstruct target requires numeric x/y");
+                return;
+            }
+            int x = tx.asInt();
+            int y = ty.asInt();
             Tile targetTile = Vars.world.tiles.in(x, y) ? Vars.world.tile(x, y) : null;
             if (targetTile != null && targetTile.build != null) {
                 // A multi-tile building is addressed by its origin.
@@ -442,12 +387,16 @@ final class BuildActions {
                         + " (" + targetTile.block().name + ")");
                 return;
             }
-            mod.assistant.addBuild(new BuildPlan(x, y));
+            toBreak.add(new int[]{x, y});
             planned.add(Jval.newObject().put("x", x).put("y", y).put("block", targetTile.block().name));
         }
-        if (planned.asArray().isEmpty()) {
+        if (toBreak.isEmpty()) {
             mod.replyError(command, "building_not_found", "No valid deconstruct targets");
             return;
+        }
+        // Pass 2: enqueue validated break plans.
+        for (int[] coord : toBreak) {
+            mod.assistant.addBuild(new BuildPlan(coord[0], coord[1]));
         }
         ProbeMod.Op result = mod.newOp("deconstruct");
         result.status = "running";
@@ -460,14 +409,10 @@ final class BuildActions {
                 .put("requested", targets.asArray().size)
                 .put("areaSelection", areaSelection);
         mod.reply(command, result.toJson());
-        return;
     }
 
     void handleRepair(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         // Mindustry exposes repair only to bodies with a healing weapon
         // (UnitType.canHeal); Alpha/Beta/Gamma on Serpulo are builders,
         // not medics. Do not grant a repair ability the body does not have.
@@ -476,7 +421,7 @@ final class BuildActions {
             return;
         }
         Building building = mod.findBuilding(request);
-        if (building == null) {
+        if (building == null || !building.isValid() || building.dead) {
             mod.replyError(command, "building_not_found", "No target building");
             return;
         }
@@ -484,13 +429,22 @@ final class BuildActions {
             mod.replyError(command, "wrong_team", "Target building is not on the assistant's team");
             return;
         }
-        if (building.health >= building.block.health) {
+        if (building.health >= building.maxHealth) {
             mod.replyError(command, "already_full", "Target building is already at full health");
             return;
         }
-        if (Math.hypot(building.x - mod.assistant.x, building.y - mod.assistant.y) > mod.assistant.type.buildRange) {
-            mod.replyError(command, "out_of_range", "Target building is outside buildRange");
+        float range = ProbeMod.healRange(mod.assistant);
+        if (Math.hypot(building.x - mod.assistant.x, building.y - mod.assistant.y) > range) {
+            mod.replyError(command, "out_of_range", "Target building is outside healing weapon range");
             return;
+        }
+        mod.supersedeOps("move", "attack", "follow", "repair");
+        if (mod.controller != null) {
+            mod.controller.target = null;
+            mod.controller.attackEntity = null;
+            mod.controller.attackPosition = null;
+            mod.controller.followTarget = null;
+            mod.controller.repairTarget = building;
         }
         ProbeMod.Op result = mod.newOp("repair");
         result.status = "running";
@@ -502,20 +456,21 @@ final class BuildActions {
                 .put("x", building.tile.x)
                 .put("y", building.tile.y)
                 .put("health", building.health)
-                .put("maxHealth", building.block.health);
+                .put("maxHealth", building.maxHealth);
         mod.reply(command, result.toJson());
-        return;
     }
 
     void handleBuild(ProbeMod.Command command, Jval request, String op) {
         String blockName = request.getString("block", "");
-        int x = request.getInt("x", Integer.MIN_VALUE);
-        int y = request.getInt("y", Integer.MIN_VALUE);
-        int rotation = request.getInt("rotation", 0);
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
+        if (request.get("x") == null || !request.get("x").isNumber()
+                || request.get("y") == null || !request.get("y").isNumber()) {
+            mod.replyError(command, "bad_request", "build requires numeric x/y in tile units");
             return;
         }
+        int x = request.get("x").asInt();
+        int y = request.get("y").asInt();
+        int rotation = Math.floorMod(request.getInt("rotation", 0), 4);
+        if (!requireLiveAssistant(command)) return;
 
         Block block = Vars.content.block(blockName);
         if (block == null) {
@@ -566,7 +521,7 @@ final class BuildActions {
                     targetTile == null ? null : mod.placementDetail(targetTile, block, team));
             return;
         }
-        if (Math.hypot(x * 8f + 4f - mod.assistant.x, y * 8f + 4f - mod.assistant.y) > mod.assistant.type.buildRange) {
+        if (Math.hypot(x * 8f + block.offset - mod.assistant.x, y * 8f + block.offset - mod.assistant.y) > mod.assistant.type.buildRange) {
             mod.replyError(command, "out_of_range", "Target tile is outside buildRange");
             return;
         }
@@ -591,7 +546,12 @@ final class BuildActions {
             int dy = rotation == 1 ? length : rotation == 3 ? -length : 0;
             buildConfig = new Point2(dx, dy);
         } else if (request.get("config") != null) {
-            buildConfig = mod.configValue(request.get("config"), null);
+            try {
+                buildConfig = mod.configValue(request.get("config"), block, null);
+            } catch (ProbeMod.ConfigValueException error) {
+                mod.replyError(command, error.code, error.getMessage());
+                return;
+            }
         }
         mod.assistant.updateBuilding(true);
         if (buildConfig == null) {
@@ -607,7 +567,7 @@ final class BuildActions {
         result.buildBlock = block;
         int buildTimeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", request.get("timeoutTicks") == null ? 1200 : 0)));
         if (buildTimeoutTicks > 0) result.timeoutTick = Vars.state.tick + buildTimeoutTicks;
-        result.data = Jval.newObject()
+        Jval data = Jval.newObject()
                 .put("block", blockName)
                 .put("x", x)
                 .put("y", y)
@@ -617,8 +577,9 @@ final class BuildActions {
                 .put("buildCostMultiplier", Vars.state.rules.buildCostMultiplier)
                 .put("replaced", previousBlock != null)
                 .put("previousBlock", previousBlock == null ? "" : previousBlock.name);
+        Jval warnings = mod.beltWarnings(x, y, blockName, rotation);
+        if (warnings != null) data.put("warnings", warnings);
+        result.data = data;
         mod.reply(command, result.toJson());
-        return;
     }
-
 }

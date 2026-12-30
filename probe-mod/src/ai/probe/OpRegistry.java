@@ -411,7 +411,7 @@ final class OpRegistry {
         add("get_map_manifest", READONLY);
         add("get_events", READONLY);
         add("get_action_log", READONLY);
-        add("list_controllable_blocks", 0);
+        add("list_controllable_blocks", READONLY);
 
         // Internal control ops (session-layer only; not raw dispatch verbs).
         add("build", CAPACITY);

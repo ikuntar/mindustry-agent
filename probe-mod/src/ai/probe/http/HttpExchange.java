@@ -51,6 +51,9 @@ public final class HttpExchange implements AutoCloseable {
         } catch (IllegalArgumentException error) {
             throw new IOException("bad request target", error);
         }
+        if (this.uri.getPath() == null) {
+            throw new IOException("bad request target: missing path");
+        }
 
         String line;
         int headerCount = 0;
@@ -63,7 +66,9 @@ public final class HttpExchange implements AutoCloseable {
             }
             int colon = line.indexOf(':');
             if (colon <= 0) continue;
-            requestHeaders.set(line.substring(0, colon), line.substring(colon + 1).trim());
+            String name = line.substring(0, colon).trim();
+            if (name.isEmpty()) continue;
+            requestHeaders.set(name, line.substring(colon + 1).trim());
         }
         String transferEncoding = requestHeaders.getFirst("Transfer-Encoding");
         if (transferEncoding != null && !"identity".equalsIgnoreCase(transferEncoding.trim())) {
@@ -156,6 +161,7 @@ public final class HttpExchange implements AutoCloseable {
             case 401: return "Unauthorized";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
+            case 409: return "Conflict";
             case 410: return "Gone";
             case 413: return "Payload Too Large";
             case 416: return "Range Not Satisfiable";
@@ -175,11 +181,21 @@ public final class HttpExchange implements AutoCloseable {
         }
 
         public void set(String name, String value) {
+            validateHeader(name, value);
             entries.put(name.toLowerCase(Locale.ROOT), value);
         }
 
         public void add(String name, String value) {
+            validateHeader(name, value);
             entries.putIfAbsent(name.toLowerCase(Locale.ROOT), value);
+        }
+
+        private static void validateHeader(String name, String value) {
+            if (name == null || value == null
+                    || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0 || name.indexOf(':') >= 0
+                    || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
+                throw new IllegalArgumentException("invalid HTTP header");
+            }
         }
     }
 }

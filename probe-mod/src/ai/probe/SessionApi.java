@@ -1,132 +1,32 @@
 package ai.probe;
 
-import arc.Events;
-import arc.files.Fi;
+import ai.probe.http.HttpExchange;
+import ai.probe.http.HttpServer;
 import arc.Core;
 import arc.scene.ui.CheckBox;
 import arc.scene.ui.Label;
 import arc.scene.ui.TextArea;
 import arc.scene.ui.TextField;
-import arc.math.Mathf;
-import arc.math.geom.Geometry;
-import arc.math.geom.Point2;
-import arc.math.geom.Position;
-import arc.math.geom.Vec2;
-import arc.struct.Seq;
 import arc.util.Log;
-import arc.util.Time;
 import arc.util.serialization.Jval;
 import mindustry.Vars;
-import mindustry.ai.UnitCommand;
-import mindustry.ai.UnitStance;
-import mindustry.ai.types.CommandAI;
-import mindustry.entities.units.BuildPlan;
-import mindustry.entities.units.UnitController;
-import mindustry.game.EventType;
-import mindustry.game.Gamemode;
-import mindustry.game.Team;
-import mindustry.game.Rules;
-import mindustry.ctype.UnlockableContent;
-import mindustry.content.Blocks;
-import mindustry.content.TechTree;
-import mindustry.gen.Building;
-import mindustry.gen.BlockUnitc;
-import mindustry.gen.Payloadc;
-import mindustry.gen.Call;
-import mindustry.gen.Groups;
-import mindustry.gen.Teamc;
-import mindustry.gen.Unit;
-import mindustry.mod.Mod;
-import mindustry.type.Item;
-import mindustry.type.ItemStack;
-import mindustry.type.Liquid;
-import mindustry.logic.LAccess;
-import mindustry.logic.Senseable;
-import mindustry.type.LiquidStack;
-import mindustry.type.PayloadStack;
-import mindustry.type.SectorPreset;
-import mindustry.type.UnitType;
-import mindustry.type.Weapon;
-import mindustry.entities.bullet.BulletType;
 import mindustry.ui.dialogs.BaseDialog;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
-import mindustry.world.Block;
-import mindustry.world.Build;
-import mindustry.world.consumers.ConsumePower;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquids;
-import mindustry.world.consumers.ConsumeLiquid;
-import mindustry.world.blocks.power.PowerGenerator;
-import mindustry.world.blocks.power.PowerNode;
-import mindustry.world.blocks.distribution.Conveyor;
-import mindustry.world.blocks.distribution.ItemBridge;
-import mindustry.world.blocks.distribution.BufferedItemBridge;
-import mindustry.world.blocks.defense.Wall;
-import mindustry.world.blocks.defense.turrets.ItemTurret;
-import mindustry.world.blocks.defense.turrets.LiquidTurret;
-import mindustry.world.blocks.logic.LogicBlock;
-import mindustry.world.blocks.production.BeamDrill;
-import mindustry.world.blocks.production.BurstDrill;
-import mindustry.world.blocks.production.Drill;
-import mindustry.world.blocks.production.GenericCrafter;
-import mindustry.world.blocks.production.Pump;
-import mindustry.world.blocks.production.Separator;
-import mindustry.world.blocks.production.WallCrafter;
-import mindustry.core.World;
-import mindustry.world.Tile;
-import mindustry.world.blocks.ConstructBlock;
-import mindustry.world.blocks.ControlBlock;
-import mindustry.world.blocks.storage.CoreBlock;
-import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
-import mindustry.world.blocks.defense.turrets.Turret;
-import mindustry.world.blocks.payloads.Payload;
-import mindustry.world.blocks.payloads.UnitPayload;
-import mindustry.world.blocks.power.PowerGraph;
-import mindustry.world.blocks.payloads.BuildPayload;
-import mindustry.world.blocks.units.UnitFactory;
-import mindustry.world.blocks.units.Reconstructor;
-import mindustry.world.blocks.units.UnitAssembler;
-import mindustry.world.blocks.environment.Floor;
-import mindustry.world.modules.ItemModule;
-import ai.probe.http.HttpExchange;
-import ai.probe.http.HttpServer;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.Enumeration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Session/data HTTP surface: auth, routing, guide and prompt text, MCP,
@@ -136,27 +36,66 @@ import java.util.concurrent.Executors;
  * {@link ProbeMod} commands and its queue.
  */
 final class SessionApi {
+    private static final int MAX_BODY_BYTES = 1024 * 1024;
+    private static final long BODY_READ_TIMEOUT_MS = 15000L;
+    private static final int MAX_SESSION_FAILURES = 20;
+    private static final long SESSION_FAILURE_WINDOW_MS = 10000L;
+    private static final int MAX_BUILD_PLAN_ENTRIES = 256;
+
     private final ProbeMod mod;
+    private final ArrayDeque<Long> sessionFailureTimes = new ArrayDeque<>();
     private volatile boolean guideFallbackUsed = false;
 
     SessionApi(ProbeMod mod) {
         this.mod = mod;
     }
 
-
-
-
-
     private boolean sessionAuthorized(HttpExchange exchange) {
         String supplied = HttpResponses.sessionBearer(exchange);
-        return !mod.sessionToken.isEmpty() && mod.sessionToken.equals(supplied);
+        return HttpResponses.constantTimeEquals(mod.sessionToken, supplied);
     }
 
     private boolean readOnlyAuthorized(HttpExchange exchange) {
         String supplied = HttpResponses.sessionBearer(exchange);
         if (sessionAuthorized(exchange)) return true;
-        return !mod.sessionBootstrapUsed && !mod.sessionBootstrapToken.isEmpty()
-                && mod.sessionBootstrapToken.equals(supplied);
+        synchronized (mod.sessionAuthLock) {
+            return !mod.sessionBootstrapUsed
+                    && HttpResponses.constantTimeEquals(mod.sessionBootstrapToken, supplied);
+        }
+    }
+
+    private boolean allowSessionAttempt() {
+        long now = System.currentTimeMillis();
+        synchronized (sessionFailureTimes) {
+            while (!sessionFailureTimes.isEmpty() && now - sessionFailureTimes.peekFirst() >= SESSION_FAILURE_WINDOW_MS) {
+                sessionFailureTimes.removeFirst();
+            }
+            return sessionFailureTimes.size() < MAX_SESSION_FAILURES;
+        }
+    }
+
+    private void recordSessionFailure() {
+        long now = System.currentTimeMillis();
+        synchronized (sessionFailureTimes) {
+            sessionFailureTimes.addLast(now);
+        }
+    }
+
+    private static Map<String, String> parseQueryParams(HttpExchange exchange) {
+        Map<String, String> params = new LinkedHashMap<>();
+        String rawQuery = exchange.getRequestURI().getRawQuery();
+        if (rawQuery == null || rawQuery.isEmpty()) return params;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            try {
+                String key = URLDecoder.decode(pair.substring(0, eq), "UTF-8");
+                String value = URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                params.put(key, value);
+            } catch (Exception ignored) {
+            }
+        }
+        return params;
     }
 
     void handleSession(HttpExchange exchange) {
@@ -164,7 +103,7 @@ final class SessionApi {
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
             if ("HEAD".equals(method) && !"/guide".equals(path) && !"/tools".equals(path)) {
-                exchange.sendResponseHeaders(405, -1);
+                exchange.sendResponseHeaders(405, 0);
                 return;
             }
             if ("/health".equals(path)) {
@@ -173,23 +112,24 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 long now = System.currentTimeMillis();
+                long lastUpdateAt = mod.lastUpdateAt;
                 Jval health = Jval.newObject()
-                        .put("inGame", Vars.state.isGame())
+                        .put("inGame", mod.inGameState)
                         .put("tick", mod.lastUpdateTick)
-                        .put("paused", mod.currentPaused())
+                        .put("paused", mod.pausedState)
                         .put("queueDepth", mod.queue.size())
                         .put("ops", mod.ops.size())
-                        .put("lastUpdateAt", mod.lastUpdateAt)
-                        .put("lastUpdateAgo", mod.lastUpdateAt <= 0 ? -1 : now - mod.lastUpdateAt)
+                        .put("lastUpdateAt", lastUpdateAt)
+                        .put("lastUpdateAgo", lastUpdateAt <= 0 ? -1 : now - lastUpdateAt)
                         .put("eventSeq", mod.eventSeq)
                         .put("mapRevision", mod.mapRevision)
-                        .put("gameOver", Vars.state.isGame() && Vars.state.gameOver)
-                        .put("won", Vars.state.isGame() && Vars.state.won)
-                        .put("captured", mod.sectorCaptured());
+                        .put("gameOver", mod.inGameState && mod.gameOverState)
+                        .put("won", mod.inGameState && mod.wonState)
+                        .put("captured", mod.capturedState);
                 HttpResponses.sendText(exchange, 200, health.toString(Jval.Jformat.plain), "application/json", false);
                 return;
             }
@@ -199,13 +139,13 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 Jval index = Jval.newObject()
                         .put("apiVersion", 1)
-                        .put("modVersion", mod.VERSION)
-                        .put("guideVersion", mod.GUIDE_VERSION)
+                        .put("modVersion", ProbeMod.VERSION)
+                        .put("guideVersion", ProbeMod.GUIDE_VERSION)
                         .put("guideTopics", Jval.newArray().add("build").add("economy"))
                         .put("control", Jval.newArray()
                                 .add("/session")
@@ -239,20 +179,22 @@ final class SessionApi {
                     return;
                 }
                 if (!readOnlyAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
-                String guide = guideFor(exchange);
-                if (guide == null) {
+                String topic = parseQueryParams(exchange).getOrDefault("topic", "");
+                if (!topic.isEmpty() && !"build".equals(topic) && !"economy".equals(topic)) {
                     HttpResponses.sendText(exchange, 400, "unknown guide topic; expected build|economy", "text/plain", false);
                     return;
                 }
-                String hash = guideHash(guide);
+                String guide = guideForTopic(topic);
+                String hash = sha256Hex(guide);
                 String etag = "\"sha256:" + hash + "\"";
                 exchange.getResponseHeaders().set("X-Guide-Bytes", String.valueOf(guide.getBytes(StandardCharsets.UTF_8).length));
                 exchange.getResponseHeaders().set("X-Guide-Hash", hash);
-                exchange.getResponseHeaders().set("X-Guide-Version", String.valueOf(mod.GUIDE_VERSION));
-                exchange.getResponseHeaders().set("X-Guide-Topic", exchange.getRequestURI().getQuery() == null ? "" : exchange.getRequestURI().getQuery());
+                exchange.getResponseHeaders().set("X-Guide-Version", String.valueOf(ProbeMod.GUIDE_VERSION));
+                // Only emit the validated whitelist topic value to prevent CRLF injection.
+                exchange.getResponseHeaders().set("X-Guide-Topic", topic);
                 exchange.getResponseHeaders().set("X-Guide-Fallback", String.valueOf(guideFallbackUsed));
                 HttpResponses.sendBytes(exchange, 200, guide.getBytes(StandardCharsets.UTF_8), "text/markdown; charset=utf-8", etag, "HEAD".equals(method), false);
                 return;
@@ -263,7 +205,7 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 String doc = path.substring("/docs/".length());
@@ -286,7 +228,7 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 Jval request = Jval.newObject().put("op", "get_capabilities").put("token", mod.token);
@@ -299,31 +241,26 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 Jval request = Jval.newObject().put("op", "get_content").put("token", mod.token);
-                String query = exchange.getRequestURI().getQuery();
-                if (query != null) {
-                    for (String pair : query.split("&")) {
-                        int eq = pair.indexOf('=');
-                        if (eq <= 0) continue;
-                        String key = pair.substring(0, eq);
-                        if (!"type".equals(key) && !"query".equals(key) && !"limit".equals(key)) {
-                            HttpResponses.sendText(exchange, 400, "invalid query parameter: " + key, "text/plain", false);
+                for (Map.Entry<String, String> entry : parseQueryParams(exchange).entrySet()) {
+                    String key = entry.getKey();
+                    if (!"type".equals(key) && !"query".equals(key) && !"limit".equals(key)) {
+                        HttpResponses.sendText(exchange, 400, "invalid query parameter: " + key, "text/plain", false);
+                        return;
+                    }
+                    String value = entry.getValue();
+                    if ("limit".equals(key)) {
+                        try {
+                            request.put(key, Integer.parseInt(value));
+                        } catch (NumberFormatException error) {
+                            HttpResponses.sendText(exchange, 400, "invalid limit", "text/plain", false);
                             return;
                         }
-                        String value = pair.substring(eq + 1);
-                        if ("limit".equals(key)) {
-                            try {
-                                request.put(key, Integer.parseInt(value));
-                            } catch (NumberFormatException error) {
-                                HttpResponses.sendText(exchange, 400, "invalid limit", "text/plain", false);
-                                return;
-                            }
-                        } else {
-                            request.put(key, value);
-                        }
+                    } else {
+                        request.put(key, value);
                     }
                 }
                 sendCommandResult(exchange, request);
@@ -335,14 +272,11 @@ final class SessionApi {
                     return;
                 }
                 if (!sessionAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
-                String body = readSmallBody(exchange);
-                if (body == null) {
-                    HttpResponses.sendText(exchange, 413, "request too large", "text/plain", false);
-                    return;
-                }
+                String body = readBodyOrRespondError(exchange);
+                if (body == null) return;
                 Jval request;
                 try {
                     request = body.trim().isEmpty() ? Jval.newObject() : Jval.read(body);
@@ -364,11 +298,11 @@ final class SessionApi {
                     return;
                 }
                 if (!readOnlyAuthorized(exchange)) {
-                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                    HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                     return;
                 }
                 String json = OpRegistry.toolsJson().toString(Jval.Jformat.plain);
-                String etag = "\"sha256:" + guideHash(json) + "\"";
+                String etag = "\"sha256:" + sha256Hex(json) + "\"";
                 HttpResponses.sendBytes(exchange, 200, json.getBytes(StandardCharsets.UTF_8), "application/json", etag, "HEAD".equals(method), false);
                 return;
             }
@@ -377,32 +311,44 @@ final class SessionApi {
                     HttpResponses.sendText(exchange, 405, "method not allowed", "text/plain", false);
                     return;
                 }
-                synchronized (this) {
-                    if (mod.sessionBootstrapUsed || !mod.sessionBootstrapToken.equals(HttpResponses.sessionBearer(exchange))) {
-                        HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                if (!allowSessionAttempt()) {
+                    exchange.getResponseHeaders().set("Retry-After", "1");
+                    HttpResponses.sendText(exchange, 429, "rate_limited", "text/plain", false);
+                    return;
+                }
+                String supplied = HttpResponses.sessionBearer(exchange);
+                synchronized (mod.sessionAuthLock) {
+                    if (mod.sessionBootstrapUsed || !HttpResponses.constantTimeEquals(mod.sessionBootstrapToken, supplied)) {
+                        recordSessionFailure();
+                        HttpResponses.sendUnauthorized(exchange, supplied, hasBootstrapToken());
                         return;
                     }
-                    if (!Vars.state.isGame()) {
+                    if (!mod.inGameState) {
                         HttpResponses.sendText(exchange, 503, "no_world", "text/plain", false);
                         return;
                     }
                     mod.sessionBootstrapUsed = true;
                     mod.sessionToken = UUID.randomUUID().toString();
+                    ProbeMod.DataTokenState dataToken = mod.currentDataToken();
+                    if (dataToken.expires <= System.currentTimeMillis()) {
+                        dataToken = mod.rotateDataToken(false);
+                    }
                     String baseGuide = gameGuide();
+                    String baseDataUrl = mod.requestDataBaseUrl(exchange);
                     Jval payload = Jval.newObject()
                             .put("sessionToken", mod.sessionToken)
-                            .put("dataToken", mod.dataToken)
-                            .put("dataBaseUrl", mod.requestDataBaseUrl(exchange))
-                            .put("dataTokenExpires", mod.dataTokenExpires)
+                            .put("dataToken", dataToken.token)
+                            .put("dataBaseUrl", baseDataUrl)
+                            .put("dataTokenExpires", dataToken.expires)
                             .put("apiVersion", 1)
                             .put("promptVersion", 1)
-                            .put("modVersion", mod.VERSION)
-                            .put("guideVersion", mod.GUIDE_VERSION)
+                            .put("modVersion", ProbeMod.VERSION)
+                            .put("guideVersion", ProbeMod.GUIDE_VERSION)
                             .put("guideTopics", Jval.newArray().add("build").add("economy"))
                             .put("guideBytes", baseGuide.getBytes(StandardCharsets.UTF_8).length)
-                            .put("guideHash", guideHash(baseGuide))
+                            .put("guideHash", sha256Hex(baseGuide))
                             .put("guideFallback", guideFallbackUsed)
-                            .put("endpoint", mod.requestDataBaseUrl(exchange).replace("/data", ""))
+                            .put("endpoint", baseDataUrl.replace("/data", ""))
                             .put("expires", "game-process");
                     HttpResponses.sendText(exchange, 200, payload.toString(Jval.Jformat.plain), "application/json", false);
                 }
@@ -410,7 +356,7 @@ final class SessionApi {
             }
 
             if (!sessionAuthorized(exchange)) {
-                HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                 return;
             }
 
@@ -419,15 +365,12 @@ final class SessionApi {
                     HttpResponses.sendText(exchange, 405, "method not allowed", "text/plain", false);
                     return;
                 }
-                synchronized (this) {
-                    mod.dataToken = UUID.randomUUID().toString();
-                    mod.dataTokenExpires = System.currentTimeMillis() + mod.dataTokenTtlMs;
-                    Jval payload = Jval.newObject()
-                            .put("dataToken", mod.dataToken)
-                            .put("dataTokenExpires", mod.dataTokenExpires)
-                            .put("dataBaseUrl", mod.requestDataBaseUrl(exchange));
-                    HttpResponses.sendText(exchange, 200, payload.toString(Jval.Jformat.plain), "application/json", false);
-                }
+                ProbeMod.DataTokenState rotated = mod.rotateDataToken(false);
+                Jval payload = Jval.newObject()
+                        .put("dataToken", rotated.token)
+                        .put("dataTokenExpires", rotated.expires)
+                        .put("dataBaseUrl", mod.requestDataBaseUrl(exchange));
+                HttpResponses.sendText(exchange, 200, payload.toString(Jval.Jformat.plain), "application/json", false);
                 return;
             }
 
@@ -446,25 +389,20 @@ final class SessionApi {
                     return;
                 }
                 Jval request = Jval.newObject().put("op", "get_context").put("token", mod.token);
-                String query = exchange.getRequestURI().getQuery();
-                if (query != null) {
-                    for (String pair : query.split("&")) {
-                        int eq = pair.indexOf('=');
-                        if (eq <= 0) continue;
-                        String key = pair.substring(0, eq);
-                        if (!contextQueryAllowed(key)) {
-                            HttpResponses.sendText(exchange, 400, "invalid query parameter: " + key, "text/plain", false);
-                            return;
-                        }
-                        String value = pair.substring(eq + 1);
-                        try {
-                            request.put(key, Integer.parseInt(value));
-                        } catch (NumberFormatException error) {
-                            if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
-                                request.put(key, Boolean.parseBoolean(value));
-                            } else {
-                                request.put(key, value);
-                            }
+                for (Map.Entry<String, String> entry : parseQueryParams(exchange).entrySet()) {
+                    String key = entry.getKey();
+                    if (!contextQueryAllowed(key)) {
+                        HttpResponses.sendText(exchange, 400, "invalid query parameter: " + key, "text/plain", false);
+                        return;
+                    }
+                    String value = entry.getValue();
+                    try {
+                        request.put(key, Integer.parseInt(value));
+                    } catch (NumberFormatException error) {
+                        if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
+                            request.put(key, Boolean.parseBoolean(value));
+                        } else {
+                            request.put(key, value);
                         }
                     }
                 }
@@ -478,11 +416,8 @@ final class SessionApi {
                     HttpResponses.sendText(exchange, 405, "method not allowed", "text/plain", false);
                     return;
                 }
-                String body = readSmallBody(exchange);
-                if (body == null) {
-                    HttpResponses.sendText(exchange, 413, "request too large", "text/plain", false);
-                    return;
-                }
+                String body = readBodyOrRespondError(exchange);
+                if (body == null) return;
                 Jval request;
                 try {
                     request = Jval.read(body);
@@ -515,11 +450,13 @@ final class SessionApi {
                 if (!OpRegistry.sessionAllowed(sessionOp)) {
                     HttpResponses.sendText(exchange, 403, Jval.newObject()
                             .put("code", "forbidden")
-                            .put("message", "ProbeMod.Op is not exposed through the session API")
+                            .put("message", "Op is not exposed through the session API")
                             .toString(Jval.Jformat.plain), "application/json", false);
                     return;
                 }
+
                 String idemKey = null;
+                String fingerprint = null;
                 Jval keyValue = request.get("idempotencyKey");
                 if (keyValue != null && !keyValue.isNull()) {
                     if (!keyValue.isString()) {
@@ -532,25 +469,16 @@ final class SessionApi {
                         return;
                     }
                     idemKey = mod.sessionToken + "\u0000" + rawKey;
-                    ProbeMod.CachedResponse cached;
-                    synchronized (mod.idempotentResponses) {
-                        cached = mod.idempotentResponses.get(idemKey);
-                    }
-                    if (cached != null) {
-                        HttpResponses.sendText(exchange, cached.status, cached.body, "application/json", false);
-                        return;
-                    }
+                    fingerprint = sha256Hex(request.toString(Jval.Jformat.plain));
                 }
-                if ("build_plan".equals(sessionOp)) {
-                    handleBuildPlan(exchange, request, idemKey);
+
+                if (idemKey != null) {
+                    executeWithIdempotency(exchange, request, sessionOp, idemKey, fingerprint);
                     return;
                 }
-                request.put("token", mod.token);
-                if ("get_action_result".equals(sessionOp)) {
-                    sendActionResult(exchange, request);
-                    return;
-                }
-                sendCommandResult(exchange, request, idemKey);
+
+                ProbeMod.CachedResponse response = executeActionRequest(request, sessionOp);
+                HttpResponses.sendText(exchange, response.status, response.body, "application/json", false);
                 return;
             }
 
@@ -568,7 +496,17 @@ final class SessionApi {
                         .put("op", "get_action_result")
                         .put("opId", opId)
                         .put("token", mod.token);
-                sendCommandResult(exchange, request);
+                Map<String, String> params = parseQueryParams(exchange);
+                if (params.containsKey("waitMs")) {
+                    try {
+                        request.put("waitMs", Integer.parseInt(params.get("waitMs")));
+                    } catch (NumberFormatException error) {
+                        HttpResponses.sendText(exchange, 400, "invalid waitMs", "text/plain", false);
+                        return;
+                    }
+                }
+                ProbeMod.CachedResponse response = runActionResultResponse(request, null);
+                HttpResponses.sendText(exchange, response.status, response.body, "application/json", false);
                 return;
             }
 
@@ -584,6 +522,114 @@ final class SessionApi {
         }
     }
 
+    private boolean hasBootstrapToken() {
+        return mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty();
+    }
+
+    private void executeWithIdempotency(HttpExchange exchange, Jval request, String sessionOp,
+                                        String idemKey, String fingerprint) throws Exception {
+        ProbeMod.CachedResponse cached;
+        synchronized (mod.idempotentResponses) {
+            cached = mod.idempotentResponses.get(idemKey);
+        }
+        if (cached != null) {
+            if (cached.fingerprint != null && !cached.fingerprint.equals(fingerprint)) {
+                HttpResponses.sendText(exchange, 409,
+                        "{\"code\":\"idempotency_conflict\",\"message\":\"idempotencyKey was already used with a different request\"}",
+                        "application/json", false);
+                return;
+            }
+            HttpResponses.sendText(exchange, cached.status, cached.body, "application/json", false);
+            return;
+        }
+
+        CompletableFuture<ProbeMod.CachedResponse> mine = new CompletableFuture<>();
+        CompletableFuture<ProbeMod.CachedResponse> existing = mod.idempotentInFlight.putIfAbsent(idemKey, mine);
+        if (existing != null) {
+            ProbeMod.CachedResponse shared;
+            try {
+                shared = existing.get(15, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException error) {
+                HttpResponses.sendText(exchange, 503,
+                        "{\"code\":\"in_flight\",\"message\":\"A request with the same idempotencyKey is still running\"}",
+                        "application/json", false);
+                return;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                HttpResponses.sendText(exchange, 503,
+                        "{\"code\":\"in_flight\",\"message\":\"Interrupted while waiting for in-flight request\"}",
+                        "application/json", false);
+                return;
+            } catch (java.util.concurrent.ExecutionException error) {
+                HttpResponses.sendText(exchange, 500,
+                        "{\"code\":\"internal_error\",\"message\":\"The in-flight request with the same idempotencyKey failed\"}",
+                        "application/json", false);
+                return;
+            }
+            if (shared.fingerprint != null && !shared.fingerprint.equals(fingerprint)) {
+                HttpResponses.sendText(exchange, 409,
+                        "{\"code\":\"idempotency_conflict\",\"message\":\"idempotencyKey was already used with a different request\"}",
+                        "application/json", false);
+                return;
+            }
+            HttpResponses.sendText(exchange, shared.status, shared.body, "application/json", false);
+            return;
+        }
+
+        try {
+            ProbeMod.CachedResponse result = executeActionRequest(request, sessionOp, fingerprint);
+            if (shouldCacheResponse(sessionOp, result)) {
+                synchronized (mod.idempotentResponses) {
+                    mod.idempotentResponses.put(idemKey, result);
+                }
+            }
+            mine.complete(result);
+            HttpResponses.sendText(exchange, result.status, result.body, "application/json", false);
+        } catch (Throwable error) {
+            mine.completeExceptionally(error);
+            throw error;
+        } finally {
+            mod.idempotentInFlight.remove(idemKey, mine);
+        }
+    }
+
+    private static boolean shouldCacheResponse(String sessionOp, ProbeMod.CachedResponse response) {
+        if (response.status >= 500) return false;
+        if ("build_plan".equals(sessionOp)) {
+            try {
+                Jval parsed = Jval.read(response.body);
+                Jval data = parsed.get("data");
+                Jval results = data == null ? null : data.get("results");
+                if (results != null && results.isArray()) {
+                    for (Jval row : results.asArray()) {
+                        Jval error = row.get("error");
+                        String code = error == null ? "" : error.getString("code", "");
+                        if ("not_executed".equals(code) || "execution_unknown".equals(code)) {
+                            return false;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return true;
+    }
+
+    private ProbeMod.CachedResponse executeActionRequest(Jval request, String sessionOp) throws Exception {
+        return executeActionRequest(request, sessionOp, null);
+    }
+
+    private ProbeMod.CachedResponse executeActionRequest(Jval request, String sessionOp, String fingerprint) throws Exception {
+        if ("build_plan".equals(sessionOp)) {
+            return executeBuildPlanResponse(request, fingerprint);
+        }
+        request.put("token", mod.token);
+        if ("get_action_result".equals(sessionOp)) {
+            return runActionResultResponse(request, fingerprint);
+        }
+        return runCommandResponse(request, fingerprint);
+    }
+
     void handleMcp(HttpExchange exchange) {
         try {
             if (!"POST".equals(exchange.getRequestMethod())) {
@@ -591,14 +637,11 @@ final class SessionApi {
                 return;
             }
             if (!sessionAuthorized(exchange)) {
-                HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), hasBootstrapToken());
                 return;
             }
-            String body = readSmallBody(exchange);
-            if (body == null) {
-                HttpResponses.sendText(exchange, 413, "request too large", "text/plain", false);
-                return;
-            }
+            String body = readBodyOrRespondError(exchange);
+            if (body == null) return;
             Jval request;
             try {
                 request = Jval.read(body);
@@ -614,7 +657,7 @@ final class SessionApi {
             String method = request.getString("method", "");
             if (id == null) {
                 // MCP notifications have no response body.
-                exchange.sendResponseHeaders(202, -1);
+                exchange.sendResponseHeaders(202, 0);
                 return;
             }
             Jval response = Jval.newObject().put("jsonrpc", "2.0").put("id", id);
@@ -629,7 +672,7 @@ final class SessionApi {
                                 .put("prompts", Jval.newObject()))
                         .put("serverInfo", Jval.newObject()
                                 .put("name", "mindustry-agent")
-                                .put("version", mod.VERSION))
+                                .put("version", ProbeMod.VERSION))
                         .put("instructions", gameGuide());
                 response.put("result", result);
             } else if ("tools/list".equals(method)) {
@@ -643,35 +686,48 @@ final class SessionApi {
                                 .put("mimeType", "text/markdown"))));
             } else if ("resources/read".equals(method)) {
                 Jval params = request.get("params");
-                String uri = params == null ? "" : params.getString("uri", "");
-                if (!"mindustry://guide".equals(uri)) {
-                    response.put("error", Jval.newObject().put("code", -32602).put("message", "unknown resource: " + uri));
+                if (params != null && !params.isObject()) {
+                    response.put("error", Jval.newObject().put("code", -32602).put("message", "params must be an object"));
                 } else {
-                    response.put("result", Jval.newObject().put("contents", Jval.newArray().add(
-                            Jval.newObject()
-                                    .put("uri", uri)
-                                    .put("mimeType", "text/markdown")
-                                    .put("text", gameGuide()))));
+                    String uri = params == null ? "" : params.getString("uri", "");
+                    if (!"mindustry://guide".equals(uri)) {
+                        response.put("error", Jval.newObject().put("code", -32602).put("message", "unknown resource: " + uri));
+                    } else {
+                        response.put("result", Jval.newObject().put("contents", Jval.newArray().add(
+                                Jval.newObject()
+                                        .put("uri", uri)
+                                        .put("mimeType", "text/markdown")
+                                        .put("text", gameGuide()))));
+                    }
                 }
             } else if ("prompts/list".equals(method)) {
                 response.put("result", Jval.newObject().put("prompts", promptsJson()));
             } else if ("prompts/get".equals(method)) {
                 Jval params = request.get("params");
-                String name = params == null ? "" : params.getString("name", "");
-                String prompt = promptText(name);
-                if (prompt == null) {
-                    response.put("error", Jval.newObject().put("code", -32602).put("message", "unknown prompt: " + name));
+                if (params != null && !params.isObject()) {
+                    response.put("error", Jval.newObject().put("code", -32602).put("message", "params must be an object"));
                 } else {
-                    response.put("result", Jval.newObject()
-                            .put("description", "Mindustry Agent session prompt")
-                            .put("messages", Jval.newArray().add(Jval.newObject()
-                                    .put("role", "user")
-                                    .put("content", Jval.newObject()
-                                            .put("type", "text")
-                                            .put("text", prompt)))));
+                    String name = params == null ? "" : params.getString("name", "");
+                    String prompt = promptText(name);
+                    if (prompt == null) {
+                        response.put("error", Jval.newObject().put("code", -32602).put("message", "unknown prompt: " + name));
+                    } else {
+                        response.put("result", Jval.newObject()
+                                .put("description", "Mindustry Agent session prompt")
+                                .put("messages", Jval.newArray().add(Jval.newObject()
+                                        .put("role", "user")
+                                        .put("content", Jval.newObject()
+                                                .put("type", "text")
+                                                .put("text", prompt)))));
+                    }
                 }
             } else if ("tools/call".equals(method)) {
                 Jval params = request.get("params");
+                if (params != null && !params.isObject()) {
+                    response.put("error", Jval.newObject().put("code", -32602).put("message", "params must be an object"));
+                    HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
+                    return;
+                }
                 String name = params == null ? "" : params.getString("name", "");
                 Jval arguments = params == null ? null : params.get("arguments");
                 if (name.isEmpty()) {
@@ -685,6 +741,20 @@ final class SessionApi {
                             payload = executeBuildPlan(arguments == null || !arguments.isObject()
                                     ? Jval.newObject()
                                     : Jval.read(arguments.toString(Jval.Jformat.plain)));
+                        } catch (ProbeMod.OpCapacityException capacity) {
+                            response.put("error", Jval.newObject()
+                                    .put("code", -32000)
+                                    .put("message", "Too many live game operations")
+                                    .put("data", Jval.newObject().put("code", "op_capacity")));
+                            HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
+                            return;
+                        } catch (ProbeMod.GameTaskException taskError) {
+                            response.put("error", Jval.newObject()
+                                    .put("code", -32000)
+                                    .put("message", taskError.getMessage())
+                                    .put("data", Jval.newObject().put("code", taskError.code)));
+                            HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
+                            return;
                         } catch (ProbeMod.CommandTimeoutException timeout) {
                             response.put("error", Jval.newObject()
                                     .put("code", -32000)
@@ -712,7 +782,9 @@ final class SessionApi {
                     actionRequest.put("op", name).put("token", mod.token);
                     Jval command;
                     try {
-                        command = runGameCommand(actionRequest);
+                        command = "get_action_result".equals(name)
+                                ? runActionResult(actionRequest)
+                                : runGameCommand(actionRequest);
                     } catch (ProbeMod.CommandTimeoutException timeout) {
                         response.put("error", Jval.newObject()
                                 .put("code", -32000)
@@ -725,7 +797,7 @@ final class SessionApi {
                         HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
                         return;
                     } catch (Throwable error) {
-                        response.put("error", Jval.newObject().put("code", -32603).put("message", "game command timed out"));
+                        response.put("error", Jval.newObject().put("code", -32603).put("message", "internal game command error"));
                         HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
                         return;
                     }
@@ -772,49 +844,78 @@ final class SessionApi {
         }
     }
 
-    private void handleEventWait(HttpExchange exchange) throws Exception {
-        String query = exchange.getRequestURI().getQuery();
-        long since = 0;
-        long timeoutMs = 15000;
-        int limit = 50;
-        List<String> types = new ArrayList<>();
-        if (query != null) {
-            for (String pair : query.split("&")) {
-                int eq = pair.indexOf('=');
-                if (eq <= 0) continue;
-                String key = pair.substring(0, eq);
-                String value = pair.substring(eq + 1);
-                try {
-                    if ("since".equals(key)) since = Math.max(0, Long.parseLong(value));
-                    else if ("timeoutMs".equals(key)) timeoutMs = Long.parseLong(value);
-                    else if ("limit".equals(key)) limit = Integer.parseInt(value);
-                    else if ("types".equals(key)) {
-                        for (String type : value.split(",")) {
-                            if (!type.trim().isEmpty()) types.add(type.trim());
-                        }
-                    }
-                } catch (NumberFormatException ignored) {
-                }
+    private Jval runActionResult(Jval request) throws Exception {
+        int waitMs = Math.max(0, Math.min(5000, request.getInt("waitMs", 0)));
+        long deadline = System.currentTimeMillis() + waitMs;
+        Jval response;
+        while (true) {
+            response = runGameCommand(request);
+            if (!response.getBool("ok", false)) break;
+            Jval data = response.get("data");
+            String status = data == null ? "" : data.getString("status", "");
+            if (waitMs <= 0 || !("running".equals(status) || "queued".equals(status))
+                    || System.currentTimeMillis() >= deadline) break;
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                break;
             }
         }
-        timeoutMs = Math.max(0, Math.min(30000, timeoutMs));
+        return response;
+    }
+
+    private void handleEventWait(HttpExchange exchange) throws Exception {
+        Map<String, String> params = parseQueryParams(exchange);
+        long since = 0L;
+        long timeoutMs = 15000L;
+        int limit = 50;
+        List<String> types = new ArrayList<>();
+        try {
+            if (params.containsKey("since")) since = Math.max(0L, Long.parseLong(params.get("since")));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            if (params.containsKey("timeoutMs")) timeoutMs = Long.parseLong(params.get("timeoutMs"));
+        } catch (NumberFormatException ignored) {
+        }
+        try {
+            if (params.containsKey("limit")) limit = Integer.parseInt(params.get("limit"));
+        } catch (NumberFormatException ignored) {
+        }
+        if (params.containsKey("types")) {
+            for (String type : params.get("types").split(",")) {
+                if (!type.trim().isEmpty()) types.add(type.trim());
+            }
+        }
+        timeoutMs = Math.max(0L, Math.min(30000L, timeoutMs));
         limit = Math.max(1, Math.min(100, limit));
 
         long deadline = System.currentTimeMillis() + timeoutMs;
+        long startEpoch = mod.worldEpoch;
+        boolean worldReloaded = false;
         Jval events = Jval.newArray();
         long next = since;
-        long oldest = 0;
+        long oldest = 0L;
         boolean hasMore = false;
         boolean timedOut = false;
 
         synchronized (mod.eventLog) {
             while (true) {
+                if (mod.worldEpoch != startEpoch) {
+                    worldReloaded = true;
+                    next = 0L;
+                    events = Jval.newArray();
+                    hasMore = false;
+                    oldest = 0L;
+                    break;
+                }
                 events = Jval.newArray();
                 next = since;
                 hasMore = false;
-                oldest = mod.eventLog.isEmpty() ? 0 : mod.eventLog.first().getInt("id", 0);
+                oldest = mod.eventLog.isEmpty() ? 0L : mod.eventLog.first().getLong("id", 0L);
                 for (Jval event : mod.eventLog) {
-                    int id = event.getInt("id", 0);
+                    long id = event.getLong("id", 0L);
                     if (id <= since) continue;
                     String type = event.get("type") == null ? "" : event.get("type").asString();
                     if (!types.isEmpty() && !types.contains(type)) continue;
@@ -832,7 +933,7 @@ final class SessionApi {
                     break;
                 }
                 try {
-                    mod.eventLog.wait(Math.min(remaining, 1000));
+                    mod.eventLog.wait(Math.min(remaining, 1000L));
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     break;
@@ -840,17 +941,18 @@ final class SessionApi {
             }
         }
 
-        int dropped = since < oldest - 1 ? (int) (oldest - 1 - since) : 0;
+        int dropped = !worldReloaded && since < oldest - 1 ? (int) Math.min(Integer.MAX_VALUE, oldest - 1 - since) : 0;
         Jval response = Jval.newObject()
                 .put("events", events)
                 .put("next", next)
                 .put("dropped", dropped)
                 .put("hasMore", hasMore)
                 .put("timedOut", timedOut)
+                .put("worldReloaded", worldReloaded)
                 .put("timeoutMs", timeoutMs)
-                .put("paused", mod.currentPaused())
-                .put("gameOver", Vars.state.isGame() && Vars.state.gameOver)
-                .put("won", mod.wonState)
+                .put("paused", mod.pausedState)
+                .put("gameOver", mod.inGameState && mod.gameOverState)
+                .put("won", mod.inGameState && mod.wonState)
                 .put("eventSeq", mod.eventSeq);
         HttpResponses.sendText(exchange, 200, response.toString(Jval.Jformat.plain), "application/json", false);
     }
@@ -869,20 +971,31 @@ final class SessionApi {
         }
     }
 
-    private void handleBuildPlan(HttpExchange exchange, Jval request) throws Exception {
-        handleBuildPlan(exchange, request, null);
-    }
-
-    private void handleBuildPlan(HttpExchange exchange, Jval request, String cacheKey) throws Exception {
-        Jval payload = executeBuildPlan(request);
-        int status = payload.get("code") != null ? 400 : 200;
-        String body = payload.toString(Jval.Jformat.plain);
-        if (cacheKey != null && status == 200) {
-            synchronized (mod.idempotentResponses) {
-                mod.idempotentResponses.put(cacheKey, new ProbeMod.CachedResponse(status, body));
-            }
+    private ProbeMod.CachedResponse executeBuildPlanResponse(Jval request, String fingerprint) throws Exception {
+        Jval payload;
+        try {
+            payload = executeBuildPlan(request);
+        } catch (ProbeMod.OpCapacityException capacity) {
+            return new ProbeMod.CachedResponse(503,
+                    "{\"code\":\"op_capacity\",\"message\":\"Too many live game operations\"}", fingerprint);
+        } catch (ProbeMod.GameTaskException taskError) {
+            int status = "no_world".equals(taskError.code) || "op_capacity".equals(taskError.code) ? 503 : 500;
+            Jval err = Jval.newObject()
+                    .put("code", taskError.code)
+                    .put("message", taskError.getMessage());
+            return new ProbeMod.CachedResponse(status, err.toString(Jval.Jformat.plain), fingerprint);
+        } catch (ProbeMod.CommandTimeoutException timeout) {
+            Jval err = Jval.newObject()
+                    .put("code", timeout.started ? "execution_unknown" : "not_executed")
+                    .put("message", timeout.started
+                            ? "Game thread started the command but did not finish within 5s"
+                            : "Command timed out before the game thread picked it up")
+                    .put("retryable", !timeout.started);
+            return new ProbeMod.CachedResponse(timeout.started ? 504 : 503,
+                    err.toString(Jval.Jformat.plain), fingerprint);
         }
-        HttpResponses.sendText(exchange, status, body, "application/json", false);
+        int status = payload.get("code") != null ? 400 : 200;
+        return new ProbeMod.CachedResponse(status, payload.toString(Jval.Jformat.plain), fingerprint);
     }
 
     private Jval executeBuildPlan(Jval request) throws Exception {
@@ -895,10 +1008,39 @@ final class SessionApi {
                     .put("code", "bad_request")
                     .put("message", "build_plan has no placements or deconstruct targets");
         }
+        if (hasPlacements && placements.asArray().size > MAX_BUILD_PLAN_ENTRIES) {
+            return Jval.newObject()
+                    .put("code", "bad_request")
+                    .put("message", "build_plan placements exceeds max count (" + MAX_BUILD_PLAN_ENTRIES + ")");
+        }
+        if (hasDeconstruct && deconstruct.asArray().size > MAX_BUILD_PLAN_ENTRIES) {
+            return Jval.newObject()
+                    .put("code", "bad_request")
+                    .put("message", "build_plan deconstruct exceeds max count (" + MAX_BUILD_PLAN_ENTRIES + ")");
+        }
+        if (hasPlacements) {
+            for (Jval placement : placements.asArray()) {
+                if (placement == null || !placement.isObject()) {
+                    return Jval.newObject()
+                            .put("code", "bad_request")
+                            .put("message", "build_plan placements entries must be objects");
+                }
+            }
+        }
+        if (hasDeconstruct) {
+            for (Jval target : deconstruct.asArray()) {
+                if (target == null || !target.isObject()) {
+                    return Jval.newObject()
+                            .put("code", "bad_request")
+                            .put("message", "build_plan deconstruct entries must be objects");
+                }
+            }
+        }
 
         boolean allowPartial = request.getBool("allowPartial", false);
+        Jval buildTimeout = request.get("timeoutTicks");
         Jval results = Jval.newArray();
-        java.util.List<String> childOpIds = new java.util.ArrayList<>();
+        List<String> childOpIds = new ArrayList<>();
         boolean failed = false;
         String lastOpId = "";
 
@@ -909,9 +1051,9 @@ final class SessionApi {
                 int requestedX = placement.getInt("x", Integer.MIN_VALUE);
                 int requestedY = placement.getInt("y", Integer.MIN_VALUE);
                 String requestedBlock = placement.getString("block", "");
-                int requestedRotation = placement.getInt("rotation", -1);
-                Jval buildTimeout = request.get("timeoutTicks");
-                if (buildTimeout != null) build.put("timeoutTicks", buildTimeout);
+                if (buildTimeout != null && build.get("timeoutTicks") == null) {
+                    build.put("timeoutTicks", buildTimeout);
+                }
                 Jval response;
                 try {
                     response = runGameCommand(build);
@@ -927,7 +1069,10 @@ final class SessionApi {
                             .put("y", requestedY)
                             .put("block", requestedBlock);
                     if (response.getBool("ok", false)) {
-                        Jval warnings = mod.beltWarnings(requestedX, requestedY, requestedBlock, requestedRotation);
+                        // Read warnings computed on the game thread inside BuildActions.handleBuild.
+                        Jval data = response.get("data");
+                        Jval dataInner = data == null ? null : data.get("data");
+                        Jval warnings = dataInner == null ? null : dataInner.get("warnings");
                         if (warnings != null) response.put("warnings", warnings);
                     }
                 }
@@ -950,7 +1095,9 @@ final class SessionApi {
             Jval remove = Jval.newObject()
                     .put("op", "deconstruct")
                     .put("token", mod.token)
+                    .put("allowPartial", allowPartial)
                     .put("targets", targets);
+            if (buildTimeout != null) remove.put("timeoutTicks", buildTimeout);
             Jval response;
             try {
                 response = runGameCommand(remove);
@@ -965,7 +1112,10 @@ final class SessionApi {
             if (!response.getBool("ok", false)) failed = true;
             else {
                 Jval data = response.get("data");
-                if (data != null && data.get("opId") != null) lastOpId = data.getString("opId", lastOpId);
+                if (data != null && data.get("opId") != null) {
+                    lastOpId = data.getString("opId", lastOpId);
+                    childOpIds.add(lastOpId);
+                }
             }
         }
 
@@ -975,75 +1125,98 @@ final class SessionApi {
                 .put("paused", mod.pausedState)
                 .put("allowPartial", allowPartial);
 
-        // A successful plan gets a plan-level op so polling the returned id
-        // yields the final per-placement results. Failed-only plans keep the
-        // old no-opId shape: there is nothing async to poll.
+        // Register the plan-level op on the game thread so ops stays coherent.
         if (!childOpIds.isEmpty()) {
-            ProbeMod.Op plan = mod.newOp("build_plan");
-            plan.status = failed ? "failed" : "queued";
-            plan.planResults = results;
-            plan.planChildIds.addAll(childOpIds);
-            plan.data = Jval.newObject().put("results", results);
-            payload.put("opId", plan.id).put("planOpId", plan.id);
+            final boolean planFailed = failed;
+            final Jval planResults = results;
+            final List<String> planChildren = new ArrayList<>(childOpIds);
+            String planOpId = mod.runOnGameThread(() -> {
+                ProbeMod.Op plan = mod.newOp("build_plan");
+                plan.status = planFailed ? "failed" : "queued";
+                plan.planResults = planResults;
+                plan.planChildIds.addAll(planChildren);
+                plan.data = Jval.newObject().put("results", planResults);
+                return plan.id;
+            });
+            payload.put("opId", planOpId).put("planOpId", planOpId);
         } else if (!lastOpId.isEmpty()) {
             payload.put("opId", lastOpId);
         }
         return payload;
     }
 
-    private String readSmallBody(HttpExchange exchange) throws IOException {
+    private String readBodyOrRespondError(HttpExchange exchange) throws IOException {
         String rawLength = exchange.getRequestHeaders().getFirst("Content-Length");
         if (rawLength == null || rawLength.isEmpty()) return "";
         int length;
         try {
-            length = Integer.parseInt(rawLength);
+            length = Integer.parseInt(rawLength.trim());
         } catch (NumberFormatException error) {
+            HttpResponses.sendText(exchange, 400, "invalid Content-Length", "text/plain", false);
             return null;
         }
-        if (length < 0 || length > 1024 * 1024) return null;
+        if (length < 0) {
+            HttpResponses.sendText(exchange, 400, "invalid Content-Length", "text/plain", false);
+            return null;
+        }
+        if (length > MAX_BODY_BYTES) {
+            HttpResponses.sendText(exchange, 413, "request too large", "text/plain", false);
+            return null;
+        }
         byte[] bytes = new byte[length];
         int read = 0;
+        long deadline = System.currentTimeMillis() + BODY_READ_TIMEOUT_MS;
+        InputStream input = exchange.getRequestBody();
         while (read < length) {
-            int count = exchange.getRequestBody().read(bytes, read, length - read);
-            if (count < 0) break;
+            if (System.currentTimeMillis() > deadline) {
+                HttpResponses.sendText(exchange, 400, "request body timeout", "text/plain", false);
+                return null;
+            }
+            int count = input.read(bytes, read, length - read);
+            if (count < 0) {
+                HttpResponses.sendText(exchange, 400, "incomplete request body", "text/plain", false);
+                return null;
+            }
             read += count;
         }
         return new String(bytes, 0, read, StandardCharsets.UTF_8);
     }
 
-    private void sendActionResult(HttpExchange exchange, Jval request) throws Exception {
+    private ProbeMod.CachedResponse runActionResultResponse(Jval request, String fingerprint) throws Exception {
         Jval response;
-        int waitMs = Math.max(0, Math.min(5000, request.getInt("waitMs", 0)));
-        long deadline = System.currentTimeMillis() + waitMs;
-        while (true) {
-            response = runGameCommand(request);
-            if (!response.getBool("ok", false)) break;
-            Jval data = response.get("data");
-            String status = data == null ? "" : data.getString("status", "");
-            if (waitMs <= 0 || !("running".equals(status) || "queued".equals(status))
-                    || System.currentTimeMillis() >= deadline) break;
-            try {
-                Thread.sleep(50L);
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                break;
-            }
+        try {
+            response = runActionResult(request);
+        } catch (ProbeMod.CommandTimeoutException timeout) {
+            Jval payload = Jval.newObject()
+                    .put("code", timeout.started ? "execution_unknown" : "not_executed")
+                    .put("message", timeout.started
+                            ? "Game thread started the command but did not finish within 5s"
+                            : "Command timed out before the game thread picked it up")
+                    .put("retryable", !timeout.started);
+            return new ProbeMod.CachedResponse(timeout.started ? 504 : 503,
+                    payload.toString(Jval.Jformat.plain), fingerprint);
         }
         if (response.getBool("ok", false)) {
             Jval data = response.get("data");
-            HttpResponses.sendText(exchange, 200, (data == null ? Jval.newObject() : data).toString(Jval.Jformat.plain), "application/json", false);
+            return new ProbeMod.CachedResponse(200,
+                    (data == null ? Jval.newObject() : data).toString(Jval.Jformat.plain), fingerprint);
         } else {
             Jval error = response.get("error");
-            int status = error != null && "unauthorized".equals(error.getString("code", "")) ? 401 : 400;
-            HttpResponses.sendText(exchange, status, (error == null ? response : error).toString(Jval.Jformat.plain), "application/json", false);
+            String code = error == null ? "error" : error.getString("code", "error");
+            int status = "unauthorized".equals(code) ? 401
+                    : "op_not_found".equals(code) ? 404
+                    : 400;
+            return new ProbeMod.CachedResponse(status,
+                    (error == null ? response : error).toString(Jval.Jformat.plain), fingerprint);
         }
     }
 
     private void sendCommandResult(HttpExchange exchange, Jval request) throws Exception {
-        sendCommandResult(exchange, request, null);
+        ProbeMod.CachedResponse response = runCommandResponse(request, null);
+        HttpResponses.sendText(exchange, response.status, response.body, "application/json", false);
     }
 
-    private void sendCommandResult(HttpExchange exchange, Jval request, String cacheKey) throws Exception {
+    private ProbeMod.CachedResponse runCommandResponse(Jval request, String fingerprint) throws Exception {
         Jval response;
         try {
             response = runGameCommand(request);
@@ -1052,11 +1225,10 @@ final class SessionApi {
                     .put("code", timeout.started ? "execution_unknown" : "not_executed")
                     .put("message", timeout.started
                             ? "Game thread started the command but did not finish within 5s"
-                            : "ProbeMod.Command timed out before the game thread picked it up")
+                            : "Command timed out before the game thread picked it up")
                     .put("retryable", !timeout.started);
-            HttpResponses.sendText(exchange, timeout.started ? 504 : 503,
-                    payload.toString(Jval.Jformat.plain), "application/json", false);
-            return;
+            return new ProbeMod.CachedResponse(timeout.started ? 504 : 503,
+                    payload.toString(Jval.Jformat.plain), fingerprint);
         }
         int status = 200;
         String body;
@@ -1068,31 +1240,19 @@ final class SessionApi {
             status = 400;
             String code = error == null ? "error" : error.getString("code", "error");
             if ("unauthorized".equals(code)) status = 401;
-            else if ("not_found".equals(code) || "unit_not_found".equals(code) || "building_not_found".equals(code)) status = 404;
+            else if ("not_found".equals(code) || "unit_not_found".equals(code)
+                    || "building_not_found".equals(code) || "op_not_found".equals(code)) status = 404;
             else if ("no_world".equals(code) || "op_capacity".equals(code)) status = 503;
             body = (error == null ? response : error).toString(Jval.Jformat.plain);
         }
-        if (cacheKey != null && status < 500) {
-            synchronized (mod.idempotentResponses) {
-                mod.idempotentResponses.put(cacheKey, new ProbeMod.CachedResponse(status, body));
-            }
-        }
-        HttpResponses.sendText(exchange, status, body, "application/json", false);
+        return new ProbeMod.CachedResponse(status, body, fingerprint);
     }
 
-    private String guideFor(HttpExchange exchange) {
-        String topic = "";
-        String query = exchange.getRequestURI().getQuery();
-        if (query != null) {
-            for (String pair : query.split("&")) {
-                if (pair.startsWith("topic=")) topic = pair.substring(6);
-            }
-        }
-        if (!topic.isEmpty() && !"build".equals(topic) && !"economy".equals(topic)) return null;
+    private String guideForTopic(String topic) {
         StringBuilder guide = new StringBuilder(gameGuide());
         if ("build".equals(topic)) {
             guide.append(System.lineSeparator())
-                    .append("Build: rotation is clockwise; use get_tile to inspect block/config and configure to change it; build_plan supports placements and/or deconstruct.")
+                    .append("Build: rotation is counter-clockwise (0=east, 1=north, 2=west, 3=south); use get_tile to inspect block/config and configure to change it; build_plan supports placements and/or deconstruct.")
                     .append(System.lineSeparator());
         } else if ("economy".equals(topic)) {
             guide.append(System.lineSeparator())
@@ -1102,13 +1262,9 @@ final class SessionApi {
         return guide.toString();
     }
 
-    private boolean guideResourceAvailable() {
-        return ProbeMod.class.getResource("/ai/probe/game-guide.md") != null;
-    }
-
-    private String guideHash(String guide) {
+    private String sha256Hex(String text) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(guide.getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder(digest.length * 2);
             for (byte value : digest) hex.append(String.format("%02x", value));
             return hex.toString();
@@ -1143,7 +1299,7 @@ final class SessionApi {
                 + "Start with GET /context?detail=summary.\n"
                 + "Use POST /actions with {kind,...}; poll GET /actions/{opId} until done/failed.\n"
                 + "Use GET /tools for the core action schemas; GET /content?type=items returns item ids.\n"
-                + "Rotation is clockwise: 0=east, 1=south, 2=west, 3=north.\n"
+                + "Rotation is counter-clockwise: 0=east, 1=north, 2=west, 3=south.\n"
                 + "Core item capacity is finite (core-shard 4000 per item); full cores back up drills/conveyors. Ore tiles are infinite; drills only mine tiles they cover.\n"
                 + "Use GET /context?detail=full&radius=... for a bounded local view.\n"
                 + "GET /events/wait?since=N&timeoutMs=15000&types=unit_destroy,game_pause waits for events; timedOut=true means no event.\n"
@@ -1281,9 +1437,11 @@ final class SessionApi {
                 prompt.setText(sessionPrompt());
             }).growX().height(48f).padTop(6f).row();
             t.button("Refresh token", () -> {
-                mod.sessionBootstrapToken = UUID.randomUUID().toString();
-                mod.sessionBootstrapUsed = false;
-                if (mod.EXPOSE_SESSION) mod.writeDiscovery();
+                synchronized (mod.sessionAuthLock) {
+                    mod.sessionBootstrapToken = UUID.randomUUID().toString();
+                    mod.sessionBootstrapUsed = false;
+                }
+                if (ProbeMod.EXPOSE_SESSION) mod.writeDiscovery();
                 applyStatus.setText("Bootstrap token refreshed");
                 prompt.setText(sessionPrompt());
             }).growX().height(48f).padTop(6f).row();
@@ -1304,16 +1462,4 @@ final class SessionApi {
             }).growX().height(48f).pad(4f);
         }).growX().row();
     }
-
-
-
-
-
-
-
-
-
-
-
-
 }

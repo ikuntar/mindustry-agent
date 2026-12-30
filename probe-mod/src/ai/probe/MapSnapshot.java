@@ -31,12 +31,14 @@ final class MapSnapshot {
     final short[] overlays;
     final short[] flags;
     final short[] constructionTargets;
+    final boolean fog;
 
-    MapSnapshot(long revision, int width, int height, short[] blocks, short[] teams, short[] drops, short[] solids,
+    MapSnapshot(long revision, int width, int height, boolean fog, short[] blocks, short[] teams, short[] drops, short[] solids,
                 short[] floors, short[] overlays, short[] flags, short[] constructionTargets) {
         this.revision = revision;
         this.width = width;
         this.height = height;
+        this.fog = fog;
         this.blocks = blocks;
         this.teams = teams;
         this.drops = drops;
@@ -111,7 +113,7 @@ final class MapSnapshot {
                 .put("revision", revision)
                 .put("kind", "map")
                 .put("format", "raw-v2")
-                .put("fog", Vars.state.rules != null && Vars.state.rules.fog)
+                .put("fog", fog)
                 .put("visibility", "assistant-team")
                 .put("schema", Jval.newObject()
                         .put("width", width)
@@ -188,7 +190,7 @@ final class MapSnapshot {
                 .put("revision", revision)
                 .put("kind", "map")
                 .put("format", "raw-v1")
-                .put("fog", Vars.state.rules != null && Vars.state.rules.fog)
+                .put("fog", fog)
                 .put("visibility", "assistant-team")
                 .put("schema", Jval.newObject()
                         .put("width", width)

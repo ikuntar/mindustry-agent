@@ -1,132 +1,35 @@
 package ai.probe;
 
-import arc.Events;
-import arc.files.Fi;
-import arc.Core;
-import arc.scene.ui.CheckBox;
-import arc.scene.ui.Label;
-import arc.scene.ui.TextArea;
-import arc.scene.ui.TextField;
-import arc.math.Mathf;
 import arc.math.geom.Geometry;
 import arc.math.geom.Point2;
-import arc.math.geom.Position;
-import arc.math.geom.Vec2;
 import arc.struct.Seq;
-import arc.util.Log;
-import arc.util.Time;
 import arc.util.serialization.Jval;
 import mindustry.Vars;
-import mindustry.ai.UnitCommand;
-import mindustry.ai.UnitStance;
-import mindustry.ai.types.CommandAI;
-import mindustry.entities.units.BuildPlan;
-import mindustry.entities.units.UnitController;
-import mindustry.game.EventType;
-import mindustry.game.Gamemode;
-import mindustry.game.Team;
-import mindustry.game.Rules;
-import mindustry.ctype.UnlockableContent;
 import mindustry.content.Blocks;
 import mindustry.content.TechTree;
+import mindustry.ctype.UnlockableContent;
+import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.gen.BlockUnitc;
-import mindustry.gen.Payloadc;
-import mindustry.gen.Call;
 import mindustry.gen.Groups;
-import mindustry.gen.Teamc;
 import mindustry.gen.Unit;
-import mindustry.mod.Mod;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
 import mindustry.type.Liquid;
-import mindustry.logic.LAccess;
-import mindustry.logic.Senseable;
-import mindustry.type.LiquidStack;
-import mindustry.type.PayloadStack;
-import mindustry.type.SectorPreset;
 import mindustry.type.UnitType;
-import mindustry.type.Weapon;
-import mindustry.entities.bullet.BulletType;
-import mindustry.ui.dialogs.BaseDialog;
-import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
 import mindustry.world.Block;
 import mindustry.world.Build;
-import mindustry.world.consumers.ConsumePower;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquids;
-import mindustry.world.consumers.ConsumeLiquid;
-import mindustry.world.blocks.power.PowerGenerator;
-import mindustry.world.blocks.power.PowerNode;
-import mindustry.world.blocks.distribution.Conveyor;
-import mindustry.world.blocks.distribution.ItemBridge;
-import mindustry.world.blocks.distribution.BufferedItemBridge;
-import mindustry.world.blocks.defense.Wall;
-import mindustry.world.blocks.defense.turrets.ItemTurret;
-import mindustry.world.blocks.defense.turrets.LiquidTurret;
-import mindustry.world.blocks.logic.LogicBlock;
-import mindustry.world.blocks.production.BeamDrill;
-import mindustry.world.blocks.production.BurstDrill;
-import mindustry.world.blocks.production.Drill;
-import mindustry.world.blocks.production.GenericCrafter;
-import mindustry.world.blocks.production.Pump;
-import mindustry.world.blocks.production.Separator;
-import mindustry.world.blocks.production.WallCrafter;
-import mindustry.core.World;
 import mindustry.world.Tile;
 import mindustry.world.blocks.ConstructBlock;
-import mindustry.world.blocks.ControlBlock;
-import mindustry.world.blocks.storage.CoreBlock;
-import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.blocks.defense.turrets.Turret;
-import mindustry.world.blocks.payloads.Payload;
-import mindustry.world.blocks.payloads.UnitPayload;
-import mindustry.world.blocks.power.PowerGraph;
-import mindustry.world.blocks.payloads.BuildPayload;
-import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.blocks.units.Reconstructor;
 import mindustry.world.blocks.units.UnitAssembler;
-import mindustry.world.blocks.environment.Floor;
-import mindustry.world.modules.ItemModule;
-import ai.probe.http.HttpExchange;
-import ai.probe.http.HttpServer;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.Enumeration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import mindustry.world.blocks.units.UnitFactory;
+
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
+import java.util.Set;
 
 /** Action handlers split out of the probe command dispatch. */
 final class ReadActions {
@@ -182,7 +85,7 @@ final class ReadActions {
     }
 
     void handleGetEvents(ProbeMod.Command command, Jval request, String op) {
-        int since = request.getInt("since", 0);
+        long since = request.getLong("since", 0L);
         int limit = Math.max(1, Math.min(200, request.getInt("limit", 50)));
         boolean summary = request.getBool("summary", false);
         Jval types = request.get("types");
@@ -193,9 +96,9 @@ final class ReadActions {
         long oldest;
         boolean hasMore = false;
         synchronized (mod.eventLog) {
-            oldest = mod.eventLog.isEmpty() ? 0 : mod.eventLog.first().getInt("id", 0);
+            oldest = mod.eventLog.isEmpty() ? 0L : mod.eventLog.first().getLong("id", 0L);
             for (Jval event : mod.eventLog) {
-                int id = event.getInt("id", 0);
+                long id = event.getLong("id", 0L);
                 if (id <= since) continue;
                 if (types != null && types.isArray()) {
                     String eventType = event.get("type") == null ? "" : event.get("type").asString();
@@ -462,13 +365,13 @@ final class ReadActions {
                 .put("overlay", tile.overlay().name)
                 .put("liquid", tile.floor().liquidDrop == null ? "" : tile.floor().liquidDrop.name)
                 .put("drop", tileDrop == null ? "" : tileDrop.name)
-                .put("dropHardness", tileDrop == null ? -1 : tileDrop.hardness)
-                .put("drillable", tile.block() == Blocks.air && tileDrop != null);
+                .put("dropHardness", tileDrop == null ? -1 : tileDrop.hardness);
         if (!visible) {
             data.put("block", "hidden").put("team", -1).put("solid", false);
             mod.reply(command, data);
             return;
         }
+        data.put("drillable", tile.block() == Blocks.air && tileDrop != null);
         Team viewer = mod.assistant != null ? mod.assistant.team : tile.team();
         Block block = tile.block();
         data.put("block", block.name)
@@ -508,7 +411,7 @@ final class ReadActions {
         }
         if (tile.build != null) {
             data.put("health", tile.build.health);
-            data.put("maxHealth", tile.build.block.health);
+            data.put("maxHealth", tile.build.maxHealth);
             data.put("rotation", tile.build.rotation);
             if (tile.build.power != null && tile.build.power.graph != null) {
                 data.put("powerNetId", tile.build.power.graph.getID());
@@ -728,7 +631,7 @@ final class ReadActions {
                 for (int dx = -tileRadius; dx <= tileRadius; dx++) {
                     Tile tile = Vars.world.tile(tileX + dx, tileY + dy);
                     Building building = tile == null ? null : tile.build;
-                    if (building == null || building.team != team) continue;
+                    if (building == null || (!includeEnemies && building.team != team)) continue;
                     if (!mod.buildingVisible(building)) continue;
                     if (tile.x != building.tile.x || tile.y != building.tile.y) continue;
                     if (cursorX != Integer.MIN_VALUE
@@ -751,7 +654,7 @@ final class ReadActions {
                             .put("tileX", building.tile.x)
                             .put("tileY", building.tile.y)
                             .put("health", building.health)
-                            .put("maxHealth", building.block.health)
+                            .put("maxHealth", building.maxHealth)
                             .put("rotation", building.rotation);
                     if (building.items != null) {
                         Jval items = Jval.newArray();
@@ -854,8 +757,7 @@ final class ReadActions {
                         .put("overlay", tile.overlay().name)
                         .put("liquid", tile.floor().liquidDrop == null ? "" : tile.floor().liquidDrop.name)
                         .put("drop", drop == null ? "" : drop.name)
-                        .put("dropHardness", drop == null ? -1 : drop.hardness)
-                        .put("drillable", tile.block() == Blocks.air && drop != null);
+                        .put("dropHardness", drop == null ? -1 : drop.hardness);
                 if (!visible) {
                     entry.put("block", "hidden").put("team", -1).put("solid", false);
                     tiles.add(entry);
@@ -865,9 +767,10 @@ final class ReadActions {
                     maxY = Math.max(maxY, tile.y);
                     continue;
                 }
-                entry.put("block", tile.block().name)
+                entry.put("drillable", tile.block() == Blocks.air && drop != null)
+                        .put("block", tile.block().name)
                         .put("team", tile.team().id)
-                        .put("solid", tile.block().solid);
+                        .put("solid", tile.solid());
                 if (tile.build != null) {
                     if (tile.build.items != null) {
                         Jval items = Jval.newArray();
@@ -979,8 +882,9 @@ final class ReadActions {
         boolean flat = request.getBool("flat", false);
         int offset = Math.max(0, request.getInt("offset", 0));
         int limit = Math.max(1, Math.min(500, request.getInt("limit", 128)));
-        java.util.List<TechTree.TechNode> matches = new ArrayList<>();
-        java.util.Set<TechTree.TechNode> seen = new java.util.HashSet<>();
+        List<TechTree.TechNode> matches = new ArrayList<>();
+        Set<TechTree.TechNode> seen = new HashSet<>();
+        int maxCollect = Math.max(500, TechTree.all.size);
         if (!name.trim().isEmpty()) {
             UnlockableContent content = mod.findResearchable(name);
             if (content == null) {
@@ -992,13 +896,12 @@ final class ReadActions {
                 mod.replyError(command, "not_in_tech_tree", "Content is not in the tech tree: " + name);
                 return;
             }
-            mod.collectTechList(node, matches, seen, limit);
+            mod.collectTechList(node, matches, seen, maxCollect);
         } else if (flat) {
             for (TechTree.TechNode node : TechTree.all) matches.add(node);
         } else {
             for (TechTree.TechNode root : TechTree.roots) {
-                mod.collectTechList(root, matches, seen, limit);
-                if (matches.size() >= limit) break;
+                mod.collectTechList(root, matches, seen, maxCollect);
             }
         }
         int total = matches.size();

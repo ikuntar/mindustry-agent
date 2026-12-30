@@ -4,6 +4,7 @@ import ai.probe.http.HttpExchange;
 import arc.util.Log;
 import arc.util.serialization.Jval;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 
 /** Read-only data plane: map/event references, ranges and rate limiting. */
@@ -24,20 +25,46 @@ final class DataPlane {
         return true;
     }
 
+    private static boolean ifNoneMatchMatches(String header, String etag) {
+        if (header == null || etag == null) return false;
+        for (String part : header.split(",")) {
+            String candidate = part.trim();
+            if ("*".equals(candidate) || etag.equals(candidate)) return true;
+        }
+        return false;
+    }
+
+    private static String queryParam(String rawQuery, String targetKey) {
+        if (rawQuery == null || rawQuery.isEmpty()) return null;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            try {
+                String key = URLDecoder.decode(pair.substring(0, eq), "UTF-8");
+                if (targetKey.equals(key)) {
+                    return URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
     void handleData(HttpExchange exchange) {
         try {
             String method = exchange.getRequestMethod();
             if (!"GET".equals(method) && !"HEAD".equals(method)) {
-                HttpResponses.sendText(exchange, 405, "method not allowed", "text/plain", true);
+                HttpResponses.sendText(exchange, 405, "method not allowed", "text/plain", false);
                 return;
             }
-            String auth = exchange.getRequestHeaders().getFirst("Authorization");
-            boolean dataAuth = ("Bearer " + mod.dataToken).equals(auth);
+            ProbeMod.DataTokenState tokenState = mod.currentDataToken();
+            String supplied = HttpResponses.sessionBearer(exchange);
+            boolean dataAuth = HttpResponses.constantTimeEquals(tokenState.token, supplied);
             if (!dataAuth) {
-                HttpResponses.sendUnauthorized(exchange, HttpResponses.sessionBearer(exchange), mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
+                HttpResponses.sendUnauthorized(exchange, supplied, mod.sessionBootstrapToken != null && !mod.sessionBootstrapToken.isEmpty());
                 return;
             }
-            if (System.currentTimeMillis() > mod.dataTokenExpires) {
+            if (System.currentTimeMillis() > tokenState.expires) {
                 HttpResponses.sendText(exchange, 410, "ref_expired", "text/plain", false);
                 return;
             }
@@ -48,8 +75,9 @@ final class DataPlane {
                 return;
             }
             String path = exchange.getRequestURI().getPath();
-            String dataQuery = exchange.getRequestURI().getQuery();
-            boolean rawV2 = dataQuery != null && (dataQuery.contains("format=raw-v2") || dataQuery.contains("format=v2"));
+            String rawQuery = exchange.getRequestURI().getRawQuery();
+            String format = queryParam(rawQuery, "format");
+            boolean rawV2 = "raw-v2".equals(format) || "v2".equals(format);
             if (!path.startsWith("/data/")) {
                 HttpResponses.sendText(exchange, 404, "not found", "text/plain", false);
                 return;
@@ -114,7 +142,7 @@ final class DataPlane {
                 }
 
                 String ifNoneMatch = exchange.getRequestHeaders().getFirst("If-None-Match");
-                if (ifNoneMatch != null && ifNoneMatch.equals(etag)) {
+                if (ifNoneMatchMatches(ifNoneMatch, etag)) {
                     exchange.getResponseHeaders().set("ETag", etag);
                     exchange.getResponseHeaders().set("Cache-Control", "no-store");
                     exchange.sendResponseHeaders(304, -1);
@@ -126,6 +154,11 @@ final class DataPlane {
                 int status = 200;
                 String rangeHeader = exchange.getRequestHeaders().getFirst("Range");
                 if (rangeHeader != null) {
+                    if (body.length == 0) {
+                        exchange.getResponseHeaders().set("Content-Range", "bytes */0");
+                        HttpResponses.sendText(exchange, 416, "invalid range", "text/plain", false);
+                        return;
+                    }
                     String trimmed = rangeHeader.trim();
                     if (!trimmed.startsWith("bytes=") || trimmed.contains(",")) {
                         exchange.getResponseHeaders().set("Content-Range", "bytes */" + body.length);
@@ -165,32 +198,28 @@ final class DataPlane {
             }
             if ("events".equals(parts[0])) {
                 if (parts.length == 4 && "page".equals(parts[2])) {
-                    int cursor;
+                    long cursor;
                     try {
-                        cursor = Integer.parseInt(parts[3]);
+                        cursor = Long.parseLong(parts[3]);
                     } catch (NumberFormatException error) {
                         HttpResponses.sendText(exchange, 400, "bad cursor", "text/plain", false);
                         return;
                     }
                     int limit = 50;
-                    String query = exchange.getRequestURI().getQuery();
-                    if (query != null) {
-                        for (String pair : query.split("&")) {
-                            if (pair.startsWith("limit=")) {
-                                try {
-                                    limit = Math.max(1, Math.min(200, Integer.parseInt(pair.substring(6))));
-                                } catch (NumberFormatException ignored) {
-                                }
-                            }
+                    String limitParam = queryParam(rawQuery, "limit");
+                    if (limitParam != null) {
+                        try {
+                            limit = Math.max(1, Math.min(200, Integer.parseInt(limitParam)));
+                        } catch (NumberFormatException ignored) {
                         }
                     }
-                    int next = cursor;
+                    long next = cursor;
                     boolean hasMore = false;
                     StringBuilder output = new StringBuilder();
                     synchronized (mod.eventLog) {
                         int count = 0;
                         for (Jval event : mod.eventLog) {
-                            int id = event.getInt("id", 0);
+                            long id = event.getLong("id", 0L);
                             if (id <= cursor || id > revision) continue;
                             if (count >= limit) {
                                 hasMore = true;
@@ -203,7 +232,7 @@ final class DataPlane {
                     }
                     exchange.getResponseHeaders().set("X-Next-Cursor", String.valueOf(next));
                     exchange.getResponseHeaders().set("X-Has-More", String.valueOf(hasMore));
-                    HttpResponses.sendBytes(exchange, 200, output.toString().getBytes(StandardCharsets.UTF_8), "application/x-ndjson", "\"events-" + revision + "-page-" + cursor + "\"", method.equals("HEAD"));
+                    HttpResponses.sendBytes(exchange, 200, output.toString().getBytes(StandardCharsets.UTF_8), "application/x-ndjson", "\"events-" + revision + "-page-" + cursor + "-limit-" + limit + "\"", method.equals("HEAD"));
                     return;
                 }
                 if (parts.length > 2) {
@@ -213,7 +242,7 @@ final class DataPlane {
                 synchronized (mod.eventLog) {
                     StringBuilder output = new StringBuilder();
                     for (Jval event : mod.eventLog) {
-                        if (event.getInt("id", 0) <= revision) {
+                        if (event.getLong("id", 0L) <= revision) {
                             output.append(event.toString(Jval.Jformat.plain)).append('\n');
                         }
                     }

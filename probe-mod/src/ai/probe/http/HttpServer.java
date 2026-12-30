@@ -8,8 +8,11 @@ import java.net.Socket;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -24,9 +27,19 @@ public final class HttpServer {
     private final Map<String, Consumer<HttpExchange>> contexts = new LinkedHashMap<>();
     private final Semaphore permits = new Semaphore(MAX_CONNECTIONS);
     private final Semaphore eventPermits = new Semaphore(MAX_EVENT_CONNECTIONS);
-    private Executor executor = Executors.newCachedThreadPool();
+    private Executor executor;
     private ServerSocket server;
     private volatile boolean running;
+
+    public static ExecutorService newDaemonExecutor(String prefix) {
+        AtomicInteger seq = new AtomicInteger(1);
+        ThreadFactory factory = runnable -> {
+            Thread thread = new Thread(runnable, prefix + "-" + seq.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        return Executors.newCachedThreadPool(factory);
+    }
 
     private HttpServer(InetSocketAddress address, int backlog) {
         this.address = address;
@@ -47,7 +60,11 @@ public final class HttpServer {
 
     public void start() throws IOException {
         if (running) throw new IllegalStateException("server already started");
+        if (executor == null) {
+            executor = newDaemonExecutor("mindustry-agent-http");
+        }
         server = new ServerSocket();
+        server.setReuseAddress(true);
         server.bind(address, backlog);
         running = true;
         Thread accept = new Thread(this::acceptLoop, "mindustry-agent-http-accept");
@@ -65,6 +82,9 @@ public final class HttpServer {
                 current.close();
             }catch(IOException ignored){
             }
+        }
+        if (executor instanceof ExecutorService service) {
+            service.shutdown();
         }
     }
 
@@ -170,6 +190,7 @@ public final class HttpServer {
     }
 
     private Consumer<HttpExchange> find(String path) {
+        if (path == null) return null;
         Consumer<HttpExchange> best = null;
         int bestLength = -1;
         for (Map.Entry<String, Consumer<HttpExchange>> entry : contexts.entrySet()) {

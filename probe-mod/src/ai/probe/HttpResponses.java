@@ -6,11 +6,19 @@ import arc.util.serialization.Jval;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 /** Minimal HTTP response helpers shared by the session API and the data plane. */
 final class HttpResponses {
 
     private HttpResponses() {
+    }
+
+    static boolean constantTimeEquals(String expected, String supplied) {
+        if (expected == null || expected.isEmpty() || supplied == null) return false;
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     static String sessionBearer(HttpExchange exchange) {
@@ -50,6 +58,7 @@ final class HttpResponses {
                 }
             }
             if (head) {
+                exchange.getResponseHeaders().set("Content-Length", Integer.toString(bytes.length));
                 exchange.sendResponseHeaders(status, -1);
                 return;
             }

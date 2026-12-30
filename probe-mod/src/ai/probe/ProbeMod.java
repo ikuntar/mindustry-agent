@@ -2,135 +2,120 @@ package ai.probe;
 
 // SPDX-License-Identifier: GPL-3.0-only
 
+import arc.Core;
 import arc.Events;
 import arc.files.Fi;
-import arc.Core;
-import arc.scene.ui.CheckBox;
-import arc.scene.ui.Label;
-import arc.scene.ui.TextArea;
-import arc.scene.ui.TextField;
 import arc.math.Mathf;
 import arc.math.geom.Geometry;
 import arc.math.geom.Point2;
-import arc.math.geom.Position;
 import arc.math.geom.Vec2;
+import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
 import arc.util.serialization.Jval;
 import mindustry.Vars;
-import mindustry.ai.UnitCommand;
 import mindustry.ai.UnitStance;
-import mindustry.ai.types.CommandAI;
+import mindustry.content.Blocks;
+import mindustry.content.TechTree;
+import mindustry.core.World;
+import mindustry.ctype.UnlockableContent;
+import mindustry.entities.bullet.BulletType;
 import mindustry.entities.units.BuildPlan;
 import mindustry.entities.units.UnitController;
 import mindustry.game.EventType;
 import mindustry.game.Gamemode;
-import mindustry.game.Team;
 import mindustry.game.Rules;
-import mindustry.ctype.UnlockableContent;
-import mindustry.content.Blocks;
-import mindustry.content.TechTree;
+import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.gen.BlockUnitc;
-import mindustry.gen.Payloadc;
-import mindustry.gen.Call;
 import mindustry.gen.Groups;
+import mindustry.gen.Payloadc;
 import mindustry.gen.Teamc;
 import mindustry.gen.Unit;
+import mindustry.logic.LAccess;
+import mindustry.logic.Senseable;
 import mindustry.mod.Mod;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
 import mindustry.type.Liquid;
-import mindustry.logic.LAccess;
-import mindustry.logic.Senseable;
 import mindustry.type.LiquidStack;
 import mindustry.type.PayloadStack;
 import mindustry.type.SectorPreset;
 import mindustry.type.UnitType;
 import mindustry.type.Weapon;
-import mindustry.entities.bullet.BulletType;
-import mindustry.ui.dialogs.BaseDialog;
-import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
 import mindustry.world.Block;
-import mindustry.world.Build;
-import mindustry.world.consumers.ConsumePower;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquids;
-import mindustry.world.consumers.ConsumeLiquid;
-import mindustry.world.blocks.power.PowerGenerator;
-import mindustry.world.blocks.power.PowerNode;
-import mindustry.world.blocks.distribution.Conveyor;
-import mindustry.world.blocks.distribution.ItemBridge;
-import mindustry.world.blocks.distribution.BufferedItemBridge;
+import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock;
+import mindustry.world.blocks.ControlBlock;
 import mindustry.world.blocks.defense.Wall;
 import mindustry.world.blocks.defense.turrets.ItemTurret;
 import mindustry.world.blocks.defense.turrets.LiquidTurret;
+import mindustry.world.blocks.defense.turrets.Turret;
+import mindustry.world.blocks.distribution.BufferedItemBridge;
+import mindustry.world.blocks.distribution.Conveyor;
+import mindustry.world.blocks.distribution.ItemBridge;
+import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.logic.LogicBlock;
+import mindustry.world.blocks.payloads.BuildPayload;
+import mindustry.world.blocks.payloads.Payload;
+import mindustry.world.blocks.payloads.UnitPayload;
+import mindustry.world.blocks.power.PowerGenerator;
+import mindustry.world.blocks.power.PowerGraph;
+import mindustry.world.blocks.power.PowerNode;
 import mindustry.world.blocks.production.BeamDrill;
 import mindustry.world.blocks.production.BurstDrill;
 import mindustry.world.blocks.production.Drill;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.production.Pump;
 import mindustry.world.blocks.production.Separator;
+import mindustry.world.blocks.production.SolidPump;
 import mindustry.world.blocks.production.WallCrafter;
-import mindustry.core.World;
-import mindustry.world.Tile;
-import mindustry.world.blocks.ConstructBlock;
-import mindustry.world.blocks.ControlBlock;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
-import mindustry.world.blocks.defense.turrets.Turret;
-import mindustry.world.blocks.payloads.Payload;
-import mindustry.world.blocks.payloads.UnitPayload;
-import mindustry.world.blocks.power.PowerGraph;
-import mindustry.world.blocks.payloads.BuildPayload;
-import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.blocks.units.Reconstructor;
 import mindustry.world.blocks.units.UnitAssembler;
-import mindustry.world.blocks.environment.Floor;
+import mindustry.world.blocks.units.UnitFactory;
+import mindustry.world.consumers.ConsumeItems;
+import mindustry.world.consumers.ConsumeLiquid;
+import mindustry.world.consumers.ConsumeLiquids;
+import mindustry.world.consumers.ConsumePower;
 import mindustry.world.modules.ItemModule;
 
 import ai.probe.http.HttpExchange;
 import ai.probe.http.HttpServer;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.NetworkInterface;
 import java.net.SocketException;
-import java.util.Enumeration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.Enumeration;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * Minimal probe mod: local socket + a handful of real game actions.
@@ -171,15 +156,46 @@ public class ProbeMod extends Mod {
     private final DebugActions debugActions = new DebugActions(this);
     private final MetaActions metaActions = new MetaActions(this);
     private final DataPlane dataPlane = new DataPlane(this);
-    String dataToken = UUID.randomUUID().toString();
+    static final class DataTokenState {
+        final String token;
+        final long expires;
+
+        DataTokenState(String token, long expires) {
+            this.token = token;
+            this.expires = expires;
+        }
+    }
+
     final long dataTokenTtlMs = Long.parseLong(
             System.getenv().getOrDefault("PROBE_DATA_TOKEN_TTL_MS", "3600000"));
-    long dataTokenExpires = System.currentTimeMillis() + dataTokenTtlMs;
+    volatile DataTokenState dataTokenState = new DataTokenState(
+            UUID.randomUUID().toString(),
+            System.currentTimeMillis() + dataTokenTtlMs);
+    final Object sessionAuthLock = new Object();
+    private final Semaphore rawSocketPermits = new Semaphore(16);
+    private static final int RAW_LINE_TIMEOUT_MS = 15000;
+    private final long rawSocketIdleTimeoutMs = Math.max(0L, Long.parseLong(
+            System.getenv().getOrDefault("PROBE_SOCKET_IDLE_TIMEOUT_MS", "120000")));
+    private volatile boolean shutdownHookRegistered = false;
+    private volatile File activeDiscoveryFile = null;
     volatile String sessionBootstrapToken = UUID.randomUUID().toString();
     volatile String sessionToken = "";
     volatile boolean sessionBootstrapUsed = false;
     volatile String mcpSessionId = "";
-    final boolean requireAuth = "1".equals(System.getenv("PROBE_REQUIRE_AUTH"));
+    final boolean requireAuth = !"0".equals(System.getenv("PROBE_REQUIRE_AUTH"));
+
+    DataTokenState currentDataToken() {
+        return dataTokenState;
+    }
+
+    synchronized DataTokenState rotateDataToken(boolean updateDiscovery) {
+        DataTokenState next = new DataTokenState(
+                UUID.randomUUID().toString(),
+                System.currentTimeMillis() + dataTokenTtlMs);
+        dataTokenState = next;
+        if (updateDiscovery) writeDiscovery();
+        return next;
+    }
     boolean requireWriter = "1".equals(System.getenv("PROBE_REQUIRE_WRITER"));
     final int dataRateLimit = Math.max(1, Integer.parseInt(
             System.getenv().getOrDefault("PROBE_DATA_RATE_LIMIT_PER_SEC", "120")));
@@ -190,6 +206,8 @@ public class ProbeMod extends Mod {
     final Map<Long, MapSnapshot> mapSnapshots = new LinkedHashMap<>();
     volatile long mapRevision = 0;
     private long lastMapCaptureTick = -1;
+    private static final int FLOW_WINDOW = 60;
+    private static final int FLOW_BUCKETS = FLOW_WINDOW + 1;
     private long flowLastTick = -1;
     private long[] flowLastAmounts;
     private long[][] flowIn;
@@ -199,6 +217,7 @@ public class ProbeMod extends Mod {
 
     private static final int BUILDING_FLOW_MAX_TARGETS = 32;
     private static final int BUILDING_FLOW_WINDOW = 60;
+    private static final int BUILDING_FLOW_BUCKETS = BUILDING_FLOW_WINDOW + 1;
     final Map<Integer, BuildingFlow> buildingFlows = new LinkedHashMap<>();
 
     /**
@@ -220,8 +239,10 @@ public class ProbeMod extends Mod {
         boolean initializedQueue = false;
         int previousQueueLength = 0;
         Item[] previousQueue = new Item[3];
-        long[] inserted = new long[BUILDING_FLOW_WINDOW];
-        long[] delivered = new long[BUILDING_FLOW_WINDOW];
+        float previousHeadY = -1f;
+        float previousTailY = -1f;
+        long[] inserted = new long[BUILDING_FLOW_BUCKETS];
+        long[] delivered = new long[BUILDING_FLOW_BUCKETS];
 
         BuildingFlow(int buildingId, Building building) {
             this.buildingId = buildingId;
@@ -233,18 +254,22 @@ public class ProbeMod extends Mod {
             "PROBE_DATA_BASE", "http://127.0.0.1:" + DATA_PORT + "/data");
 
     final ConcurrentLinkedQueue<Command> queue = new ConcurrentLinkedQueue<>();
-    final Map<String, Op> ops = new HashMap<>();
+    final Map<String, Op> ops = new ConcurrentHashMap<>();
     final Map<String, CachedResponse> idempotentResponses = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, CachedResponse> eldest) {
             return size() > 256;
         }
     };
+    final Map<String, CompletableFuture<CachedResponse>> idempotentInFlight = new ConcurrentHashMap<>();
     boolean lastPaused = false;
     boolean pauseKnown = false;
+    volatile boolean inGameState = false;
     volatile boolean pausedState = false;
-    private volatile boolean gameOverState = false;
+    volatile boolean gameOverState = false;
     volatile boolean wonState = false;
+    volatile boolean capturedState = false;
+    volatile long worldEpoch = 0L;
     private Jval lastContextSnapshot;
     final Seq<Jval> eventLog = new Seq<>();
     volatile long eventSeq = 0;
@@ -279,29 +304,42 @@ public class ProbeMod extends Mod {
     private UnitType createAssistantType(String baseName) {
         UnitType base = Vars.content.unit(baseName);
         if (base == null) return null;
+        // new UnitType(...) already registers itself once via Content.<init>().
         UnitType type = new UnitType("ai-" + baseName);
         for (java.lang.reflect.Field field : UnitType.class.getFields()) {
             if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
             String name = field.getName();
             if (name.equals("name") || name.equals("id") || name.equals("minfo")
-                    || name.equals("constructor") || name.equals("localizedName")
-                    || name.equals("description") || name.equals("details")) continue;
+                    || name.equals("localizedName") || name.equals("description")
+                    || name.equals("details") || name.equals("techNode")) continue;
             try {
-                field.set(type, field.get(base));
+                Object value = field.get(base);
+                if (name.equals("weapons") || name.equals("abilities") || name.equals("commands")) {
+                    if (value instanceof Seq<?> seq) {
+                        field.set(type, new Seq<>(seq));
+                        continue;
+                    }
+                } else if (name.equals("immunities") && value instanceof ObjectSet<?> set) {
+                    ObjectSet<Object> copy = new ObjectSet<>();
+                    for (Object item : set) copy.add(item);
+                    field.set(type, copy);
+                    continue;
+                }
+                field.set(type, value);
             } catch (Throwable ignored) {
             }
         }
+        type.techNode = null;
         type.playerControllable = false;
         type.useUnitCap = false;
         type.alwaysUnlocked = true;
         type.hidden = true;
-        Vars.content.handleContent(type);
         return type;
     }
 
     @Override
     public void loadContent() {
-        for (String baseName : new String[]{"alpha", "beta", "gamma"}) {
+        for (String baseName : new String[]{"alpha", "beta", "gamma", "evoke", "incite", "emanate"}) {
             UnitType type = createAssistantType(baseName);
             if (type == null) continue;
             assistantTypes.put(baseName, type);
@@ -483,20 +521,31 @@ public class ProbeMod extends Mod {
         homeBody = null;
         savedController = null;
         possessing = false;
+        controlledBuilding = null;
+        controllingBuilding = false;
+        savedBuildingController = null;
         autoRespawn = true;
         controller = null;
-        ops.clear();
+        synchronized (ops) {
+            ops.clear();
+        }
         synchronized (eventLog) {
             eventLog.clear();
+            eventSeq = 0;
+            worldEpoch++;
             eventLog.notifyAll();
         }
-        eventSeq = 0;
         lastWave = Vars.state.wave;
         pauseKnown = false;
         pausedState = false;
+        inGameState = Vars.state.isGame();
+        gameOverState = Vars.state.isGame() && Vars.state.gameOver;
+        wonState = Vars.state.isGame() && Vars.state.won;
+        capturedState = sectorCaptured();
         synchronized (idempotentResponses) {
             idempotentResponses.clear();
         }
+        idempotentInFlight.clear();
         flowLastTick = -1;
         flowLastAmounts = null;
         flowIn = null;
@@ -515,25 +564,74 @@ public class ProbeMod extends Mod {
         // A world load always rotates the one-time bootstrap. A live session
         // token intentionally survives; this prevents a stale prompt from
         // being reused after switching maps.
-        sessionBootstrapToken = UUID.randomUUID().toString();
-        sessionBootstrapUsed = false;
+        synchronized (sessionAuthLock) {
+            sessionBootstrapToken = UUID.randomUUID().toString();
+            sessionBootstrapUsed = false;
+        }
         writeDiscovery();
         Log.info("[mindustry-agent] bootstrap token rotated after world load");
         Log.info("[mindustry-agent] world loaded, waiting for requests");
     }
 
+    <T> T runOnGameThread(java.util.function.Supplier<T> task) throws Exception {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Command command = new Command(
+                () -> {
+                    try {
+                        future.complete(task.get());
+                    } catch (Throwable error) {
+                        future.completeExceptionally(error);
+                    }
+                },
+                (code, msg) -> future.completeExceptionally(new GameTaskException(code, msg)));
+        queue.add(command);
+        try {
+            return future.get(5, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException error) {
+            boolean started;
+            synchronized (command) {
+                started = command.started;
+                if (!started) command.cancelled = true;
+            }
+            throw new CommandTimeoutException(started);
+        } catch (java.util.concurrent.ExecutionException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof Exception ex) throw ex;
+            if (cause instanceof Error err) throw err;
+            throw new RuntimeException(cause);
+        }
+    }
+
     private void update() {
         if (!Vars.state.isGame()) {
+            inGameState = false;
+            pausedState = false;
+            gameOverState = false;
+            wonState = false;
+            capturedState = false;
             drainWithError("no_world", "No game is loaded");
             return;
         }
 
+        inGameState = true;
         gameOverState = Vars.state.gameOver;
         wonState = Vars.state.won;
+        capturedState = sectorCaptured();
         lastUpdateAt = System.currentTimeMillis();
         lastUpdateTick = (long) Vars.state.tick;
         detectPauseChange();
         detectWaveChange();
+        if (controllingBuilding && (controlledBuilding == null || !controlledBuilding.isValid() || controlledBuilding.dead)) {
+            controlledBuilding = null;
+            controllingBuilding = false;
+            savedBuildingController = null;
+        }
+        if (possessing && (assistant == null || assistant.dead || !assistant.isValid())) {
+            possessing = false;
+            savedController = null;
+            assistant = null;
+            controller = null;
+        }
         if (!pausedState) ensureAssistant();
         cleanupStrayAssistantBodies();
 
@@ -549,15 +647,25 @@ public class ProbeMod extends Mod {
             if (command == null) break;
             synchronized (command) {
                 if (command.cancelled) {
-                    command.send(Jval.newObject()
-                            .put("id", commandId(command))
-                            .put("ok", false)
-                            .put("error", Jval.newObject()
-                                    .put("code", "not_executed")
-                                    .put("message", "Command timed out before the game thread picked it up")));
+                    if (command.task == null) {
+                        command.send(Jval.newObject()
+                                .put("id", commandId(command))
+                                .put("ok", false)
+                                .put("error", Jval.newObject()
+                                        .put("code", "not_executed")
+                                        .put("message", "Command timed out before the game thread picked it up")));
+                    }
                     continue;
                 }
                 command.started = true;
+            }
+            if (command.task != null) {
+                try {
+                    command.task.run();
+                } catch (Throwable error) {
+                    Log.err("[mindustry-agent] internal game task failed", error);
+                }
+                continue;
             }
             try {
                 handle(command);
@@ -601,12 +709,17 @@ public class ProbeMod extends Mod {
                 if ("attack".equals(op.kind)) {
                     controller.attackPosition = null;
                     controller.attackEntity = null;
+                    assistant.controlWeapons(false);
                     assistant.isShooting = false;
                 } else if ("follow".equals(op.kind)) {
                     controller.followTarget = null;
-                } else if ("deconstruct".equals(op.kind) || "repair".equals(op.kind)) {
+                } else if ("deconstruct".equals(op.kind)) {
                     controller.target = null;
                     if (assistant != null) assistant.clearBuilding();
+                } else if ("repair".equals(op.kind)) {
+                    controller.repairTarget = null;
+                    assistant.controlWeapons(false);
+                    assistant.isShooting = false;
                 } else if ("build".equals(op.kind)) {
                     if (assistant != null) assistant.clearBuilding();
                 } else if ("mine".equals(op.kind)) {
@@ -616,11 +729,18 @@ public class ProbeMod extends Mod {
             }
             if ("attack".equals(op.kind)) {
                 if (op.targetUnit != null || op.targetBuilding != null) {
-                    float health = op.targetUnit != null ? op.targetUnit.health : op.targetBuilding.health;
-                    if (health <= 0f) {
+                    boolean gone = op.targetUnit != null
+                            ? (op.targetUnit.dead || !op.targetUnit.isValid() || op.targetUnit.health <= 0f)
+                            : (!op.targetBuilding.isValid() || op.targetBuilding.health <= 0f);
+                    float health = gone ? 0f : (op.targetUnit != null ? op.targetUnit.health : op.targetBuilding.health);
+                    if (gone) {
                         op.status = "done";
                         op.progress = 1f;
                         op.data = Jval.newObject().put("targetHealth", 0f);
+                        controller.attackEntity = null;
+                        controller.attackPosition = null;
+                        assistant.controlWeapons(false);
+                        assistant.isShooting = false;
                     } else {
                         op.data = Jval.newObject().put("targetHealth", health);
                     }
@@ -637,6 +757,7 @@ public class ProbeMod extends Mod {
                                 .put("y", tileOf(op.targetPosition.y))
                                 .put("inRange", true);
                         controller.attackPosition = null;
+                        assistant.controlWeapons(false);
                         assistant.isShooting = false;
                     }
                 }
@@ -664,7 +785,8 @@ public class ProbeMod extends Mod {
                 Tile target = Vars.world.tiles.in(op.buildX, op.buildY)
                         ? Vars.world.tile(op.buildX, op.buildY)
                         : null;
-                if (target != null && target.block() == op.buildBlock) {
+                if (target != null && target.block() == op.buildBlock
+                        && (target.build == null || target.team() == assistant.team)) {
                     op.status = "done";
                     op.progress = 1f;
                     op.data = Jval.newObject()
@@ -755,26 +877,39 @@ public class ProbeMod extends Mod {
                             .put("targets", deconstructTargetStatus(op));
                 }
             } else if ("repair".equals(op.kind)) {
+                float range = healRange(assistant);
                 if (op.targetBuilding == null || op.targetBuilding.health <= 0f || !op.targetBuilding.isValid()) {
                     op.status = "failed";
                     op.progress = 0f;
                     op.data = Jval.newObject().put("code", "target_gone");
-                } else if (Math.hypot(op.targetBuilding.x - assistant.x, op.targetBuilding.y - assistant.y) > assistant.type.buildRange) {
+                    if (controller != null) controller.repairTarget = null;
+                    assistant.controlWeapons(false);
+                    assistant.isShooting = false;
+                } else if (Math.hypot(op.targetBuilding.x - assistant.x, op.targetBuilding.y - assistant.y) > range) {
                     op.status = "failed";
                     op.progress = 0f;
                     op.data = Jval.newObject().put("code", "out_of_range");
-                    controller.target = null;
-                } else if (op.targetBuilding.health >= op.targetBuilding.block.health) {
+                    if (controller != null) controller.repairTarget = null;
+                    assistant.controlWeapons(false);
+                    assistant.isShooting = false;
+                } else if (op.targetBuilding.health >= op.targetBuilding.maxHealth) {
                     op.status = "done";
                     op.progress = 1f;
-                    op.data = Jval.newObject().put("health", op.targetBuilding.health);
-                } else {
-                    op.targetBuilding.heal(Time.delta * Math.max(1f, assistant.type.buildSpeed) * 10f);
                     op.data = Jval.newObject()
                             .put("x", op.targetBuilding.tile.x)
                             .put("y", op.targetBuilding.tile.y)
                             .put("health", op.targetBuilding.health)
-                            .put("maxHealth", op.targetBuilding.block.health);
+                            .put("maxHealth", op.targetBuilding.maxHealth);
+                    if (controller != null) controller.repairTarget = null;
+                    assistant.controlWeapons(false);
+                    assistant.isShooting = false;
+                } else {
+                    if (controller != null) controller.repairTarget = op.targetBuilding;
+                    op.data = Jval.newObject()
+                            .put("x", op.targetBuilding.tile.x)
+                            .put("y", op.targetBuilding.tile.y)
+                            .put("health", op.targetBuilding.health)
+                            .put("maxHealth", op.targetBuilding.maxHealth);
                 }
             } else if ("follow".equals(op.kind)) {
                 if (op.targetUnit == null || op.targetUnit.dead || !op.targetUnit.isValid()) {
@@ -1056,7 +1191,7 @@ public class ProbeMod extends Mod {
                 .put("tileY", building.tile.y)
                 .put("size", building.block.size)
                 .put("health", building.health)
-                .put("maxHealth", building.block.health)
+                .put("maxHealth", building.maxHealth)
                 .put("rotation", building.rotation)
                 .put("solid", building.block.solid || building.checkSolid())
                 .put("dead", !building.isValid());
@@ -1332,6 +1467,32 @@ public class ProbeMod extends Mod {
         return null;
     }
 
+    static float healRange(Unit unit) {
+        if (unit == null || unit.type == null) return 0f;
+        float range = 0f;
+        for (Weapon weapon : unit.type.weapons) {
+            if (weapon != null && weapon.bullet != null
+                    && (weapon.bullet.healPercent > 0f || weapon.bullet.healAmount > 0f)) {
+                range = Math.max(range, weapon.range());
+            }
+        }
+        return range > 0f ? range : unit.type.range;
+    }
+
+    void supersedeOps(String... kinds) {
+        for (Op existing : ops.values()) {
+            if (!"running".equals(existing.status) && !"queued".equals(existing.status)) continue;
+            for (String kind : kinds) {
+                if (kind.equals(existing.kind)) {
+                    existing.status = "cancelled";
+                    existing.progress = 0f;
+                    existing.data = Jval.newObject().put("code", "superseded");
+                    break;
+                }
+            }
+        }
+    }
+
     private void updateMoveOps() {
         if (assistant == null || controller == null) return;
         long tick = (long) Vars.state.tick;
@@ -1354,12 +1515,13 @@ public class ProbeMod extends Mod {
                 assistant.vel.setZero();
             }
         }
-        Vec2 target = controller.target;
-        if (target == null) return;
+        Vec2 controllerTarget = controller.target;
+        if (controllerTarget == null) return;
 
-        float distance = (float) Math.hypot(target.x - assistant.x, target.y - assistant.y);
         for (Op op : ops.values()) {
             if (!"move".equals(op.kind) || !"running".equals(op.status)) continue;
+            Vec2 target = op.moveTarget != null ? op.moveTarget : controllerTarget;
+            float distance = (float) Math.hypot(target.x - assistant.x, target.y - assistant.y);
             op.progress = Math.max(0f, Math.min(0.99f, 1f - distance / Math.max(1f, op.startDistance)));
             if (distance <= op.arriveRadius) {
                 op.status = "done";
@@ -1367,9 +1529,11 @@ public class ProbeMod extends Mod {
                 op.data = Jval.newObject()
                         .put("x", tileOf(assistant.x))
                         .put("y", tileOf(assistant.y));
-                controller.target = null;
-                assistant.moveAt(new Vec2());
-                assistant.vel.setZero();
+                if (controller.target != null && (op.moveTarget == null || controller.target.epsilonEquals(op.moveTarget, 0.01f))) {
+                    controller.target = null;
+                    assistant.moveAt(new Vec2());
+                    assistant.vel.setZero();
+                }
             }
         }
     }
@@ -1378,7 +1542,7 @@ public class ProbeMod extends Mod {
         Jval request = command.request;
         String op = request.getString("op", "");
 
-        if (requireAuth && !"hello".equals(op) && !token.equals(request.getString("token", ""))) {
+        if (requireAuth && !"hello".equals(op) && !HttpResponses.constantTimeEquals(token, request.getString("token", ""))) {
             replyError(command, "unauthorized", "Missing or invalid probe token");
             return;
         }
@@ -1411,7 +1575,7 @@ public class ProbeMod extends Mod {
 
         if (requireWriter && !OpRegistry.isReadOnly(op) && !"set_writes_enabled".equals(op)) {
             String supplied = request.getString("writerToken", "");
-            if (writerToken.isEmpty() || !writerToken.equals(supplied) || System.currentTimeMillis() >= writerExpires) {
+            if (writerToken.isEmpty() || !HttpResponses.constantTimeEquals(writerToken, supplied) || System.currentTimeMillis() >= writerExpires) {
                 replyError(command, "writer_required", "A writer lease is required for this operation");
                 return;
             }
@@ -2020,8 +2184,11 @@ public class ProbeMod extends Mod {
                     .put("drillSpeeds", drillSpeedsJson(drill));
         }
         if (block instanceof Pump pump) {
+            float liquidPerSecond = pump instanceof SolidPump
+                    ? pump.pumpAmount * 60f
+                    : pump.pumpAmount * 60f * pump.size * pump.size;
             result.put("pumpAmountPerTick", pump.pumpAmount)
-                    .put("liquidPerSecond", pump.pumpAmount * 60f)
+                    .put("liquidPerSecond", liquidPerSecond)
                     .put("liquidSource", "tile.floor.liquidDrop; query get_tile/get_area");
         }
         if (block.consPower != null) {
@@ -2072,10 +2239,6 @@ public class ProbeMod extends Mod {
                         .put("amount", 1)));
             }
         }
-        if (block instanceof Pump pump) {
-            result.put("pumpAmountPerTick", pump.pumpAmount)
-                    .put("liquidPerSecond", pump.pumpAmount * 60f * pump.size * pump.size);
-        }
         if (block instanceof UnitFactory factory) {
             Jval plans = Jval.newArray();
             for (UnitFactory.UnitPlan plan : factory.plans) {
@@ -2106,9 +2269,12 @@ public class ProbeMod extends Mod {
                 if (plan.requirements != null) {
                     for (PayloadStack stack : plan.requirements) {
                         if (stack == null || stack.item == null) continue;
+                        String payloadType = stack.item instanceof UnitType ? "unit"
+                                : stack.item instanceof Block ? "block"
+                                : stack.item.getContentType().name();
                         requirements.add(Jval.newObject()
                                 .put("item", stack.item.name)
-                                .put("type", stack.item instanceof Liquid ? "liquid" : "item")
+                                .put("type", payloadType)
                                 .put("amount", stack.amount));
                     }
                 }
@@ -2400,20 +2566,85 @@ public class ProbeMod extends Mod {
     }
 
     void controlBuildingAttack(Command command, Jval request) {
+        if (controlledBuilding == null || !controlledBuilding.isValid() || controlledBuilding.dead) {
+            controllingBuilding = false;
+            controlledBuilding = null;
+            savedBuildingController = null;
+            replyError(command, "not_controlling_building", "Controlled building is no longer valid");
+            return;
+        }
         if (!(controlledBuilding instanceof Turret.TurretBuild turret)) {
             replyError(command, "not_controllable", "Controlled building is not a TurretBuild");
             return;
         }
         Jval target = request.get("target");
-        if (target == null) {
+        if (target == null || !target.isObject()) {
             replyError(command, "bad_request", "Missing target");
             return;
         }
-        Unit targetUnit = target.get("unitId") == null ? null : findUnit(target);
-        Building targetBuilding = targetUnit == null && target.get("buildingId") != null ? findBuilding(target) : null;
-        if (targetUnit == null && targetBuilding == null && target.get("x") != null && target.get("y") != null) {
+        if (target.get("unitId") != null) {
+            Unit targetUnit = findUnit(target);
+            if (targetUnit == null) {
+                replyError(command, "unit_not_found", "Target unit not found");
+                return;
+            }
+            if (targetUnit.team == controlledBuilding.team) {
+                replyError(command, "wrong_team", "Refusing to attack a unit on the controlled building's team");
+                return;
+            }
+            turret.target = targetUnit;
+            turret.targetPos.set(targetUnit.x, targetUnit.y);
+            turret.logicControlTime = 120f;
+            turret.logicShooting = true;
+            turret.isShooting = true;
+            Op result = newOp("attack");
+            result.status = "done";
+            result.data = Jval.newObject()
+                    .put("kind", "unit")
+                    .put("buildingId", controlledBuilding.id)
+                    .put("unitId", targetUnit.id)
+                    .put("x", tileOf(targetUnit.x))
+                    .put("y", tileOf(targetUnit.y));
+            reply(command, result.toJson());
+            return;
+        }
+        if (target.get("buildingId") != null) {
+            Building targetBuilding = findBuilding(target);
+            if (targetBuilding == null) {
+                replyError(command, "building_not_found", "Target building not found");
+                return;
+            }
+            if (targetBuilding.team == controlledBuilding.team) {
+                replyError(command, "wrong_team", "Refusing to attack a building on the controlled building's team");
+                return;
+            }
+            turret.target = targetBuilding;
+            turret.targetPos.set(targetBuilding.x, targetBuilding.y);
+            turret.logicControlTime = 120f;
+            turret.logicShooting = true;
+            turret.isShooting = true;
+            Op result = newOp("attack");
+            result.status = "done";
+            result.data = Jval.newObject()
+                    .put("kind", "building")
+                    .put("buildingId", controlledBuilding.id)
+                    .put("targetBuildingId", targetBuilding.id)
+                    .put("x", tileOf(targetBuilding.x))
+                    .put("y", tileOf(targetBuilding.y));
+            reply(command, result.toJson());
+            return;
+        }
+        if (target.get("x") != null && target.get("y") != null) {
+            if (!target.get("x").isNumber() || !target.get("y").isNumber()) {
+                replyError(command, "bad_request", "Target x/y must be numeric");
+                return;
+            }
             float txTile = target.get("x").asFloat();
             float tyTile = target.get("y").asFloat();
+            if (Float.isNaN(txTile) || Float.isNaN(tyTile) || Float.isInfinite(txTile) || Float.isInfinite(tyTile)) {
+                replyError(command, "out_of_bounds", "Target is outside the map");
+                return;
+            }
             float tx = worldOf(txTile);
             float ty = worldOf(tyTile);
             if (!Vars.world.tiles.in(World.toTile(tx), World.toTile(ty))) {
@@ -2435,48 +2666,6 @@ public class ProbeMod extends Mod {
             reply(command, result.toJson());
             return;
         }
-        if (targetUnit != null) {
-            if (targetUnit.team == controlledBuilding.team) {
-                replyError(command, "wrong_team", "Refusing to attack a unit on the controlled building's team");
-                return;
-            }
-            turret.target = targetUnit;
-            turret.targetPos.set(targetUnit.x, targetUnit.y);
-            turret.logicControlTime = 120f;
-            turret.logicShooting = true;
-            turret.isShooting = true;
-            Op result = newOp("attack");
-            result.status = "done";
-            result.data = Jval.newObject()
-                    .put("kind", "unit")
-                    .put("buildingId", controlledBuilding.id)
-                    .put("unitId", targetUnit.id)
-                    .put("x", tileOf(targetUnit.x))
-                    .put("y", tileOf(targetUnit.y));
-            reply(command, result.toJson());
-            return;
-        }
-        if (targetBuilding != null) {
-            if (targetBuilding.team == controlledBuilding.team) {
-                replyError(command, "wrong_team", "Refusing to attack a building on the controlled building's team");
-                return;
-            }
-            turret.target = targetBuilding;
-            turret.targetPos.set(targetBuilding.x, targetBuilding.y);
-            turret.logicControlTime = 120f;
-            turret.logicShooting = true;
-            turret.isShooting = true;
-            Op result = newOp("attack");
-            result.status = "done";
-            result.data = Jval.newObject()
-                    .put("kind", "building")
-                    .put("buildingId", controlledBuilding.id)
-                    .put("targetBuildingId", targetBuilding.id)
-                    .put("x", tileOf(targetBuilding.x))
-                    .put("y", tileOf(targetBuilding.y));
-            reply(command, result.toJson());
-            return;
-        }
         replyError(command, "bad_request", "Target must contain unitId, buildingId, or x/y");
     }
 
@@ -2484,12 +2673,10 @@ public class ProbeMod extends Mod {
         if (target == null) return null;
         Jval unitId = target.get("unitId");
         if (unitId == null) unitId = target.get("id");
-        if (unitId == null) return null;
+        if (unitId == null || !unitId.isNumber()) return null;
         int id = unitId.asInt();
-        for (Unit unit : Groups.unit) {
-            if (unit.id == id) return unitVisible(unit) ? unit : null;
-        }
-        return null;
+        Unit unit = Groups.unit.getByID(id);
+        return unit != null && unitVisible(unit) ? unit : null;
     }
 
     boolean matches(String name, String query) {
@@ -2513,7 +2700,7 @@ public class ProbeMod extends Mod {
     Building findBuilding(Jval target) {
         if (target == null) return null;
         Jval buildingId = target.get("buildingId");
-        if (buildingId != null) {
+        if (buildingId != null && buildingId.isNumber()) {
             int id = buildingId.asInt();
             for (Building building : Groups.build) {
                 if (building.id == id) return buildingVisible(building) ? building : null;
@@ -2529,35 +2716,44 @@ public class ProbeMod extends Mod {
         }
         Jval x = target.get("x");
         Jval y = target.get("y");
-        if (x != null && y != null) {
+        if (x != null && y != null && x.isNumber() && y.isNumber()) {
             int tx = (int) Math.floor(x.asFloat());
             int ty = (int) Math.floor(y.asFloat());
             if (!Vars.world.tiles.in(tx, ty)) return null;
-            // Accept the origin, the center, or any covered tile of a multi-tile
-            // building. The public entity x/y is the center while placements use
-            // the origin, so callers should not need to guess which one to pass.
-            for (Building building : Groups.build) {
-                if (building == null || !buildingVisible(building)) continue;
-                int bx = building.tile.x, by = building.tile.y;
-                int size = building.block.size;
-                if (tx >= bx && tx < bx + size && ty >= by && ty < by + size) return building;
-            }
             Tile tile = Vars.world.tile(tx, ty);
-            return tile == null || !buildingVisible(tile.build) ? null : tile.build;
+            Building building = tile == null ? null : tile.build;
+            return building != null && buildingVisible(building) ? building : null;
         }
         return null;
     }
 
     Object configValue(Jval value, Building building) {
+        return configValue(value, building == null ? null : building.block, building);
+    }
+
+    Object configValue(Jval value, Block targetBlock, Building building) {
         if (value == null || value.isNull()) return null;
         if (value.isString()) {
             String name = value.asString();
-            // sorter (and any building currently holding an Item) expects an
-            // Item object. Accept the read-back item name as a convenience.
-            if (building != null && ("sorter".equals(building.block.name) || building.config() instanceof Item)) {
+            // Item-selection blocks accept the item name directly even before
+            // a previous item has been configured.
+            boolean expectsItem = (targetBlock != null && (
+                    "sorter".equals(targetBlock.name)
+                            || "inverted-sorter".equals(targetBlock.name)
+                            || "unloader".equals(targetBlock.name)
+                            || "item-source".equals(targetBlock.name)))
+                    || (building != null && building.config() instanceof Item);
+            if (expectsItem) {
                 Item item = Vars.content.item(name);
                 if (item == null) throw new ConfigValueException("not_found", "Unknown item: " + name);
                 return item;
+            }
+            boolean isLogic = targetBlock instanceof LogicBlock || building instanceof LogicBlock.LogicBuild;
+            if (isLogic) {
+                Seq<LogicBlock.LogicLink> links = building instanceof LogicBlock.LogicBuild logic
+                        ? logic.relativeConnections()
+                        : new Seq<>();
+                return LogicBlock.compress(name, links);
             }
             return name;
         }
@@ -2565,36 +2761,50 @@ public class ProbeMod extends Mod {
         if (value.isNumber()) return value.asInt();
         if (value.isObject()) {
             Jval inner = value.get("value");
-            if (inner != null && (inner.isObject() || inner.isString())) {
-                return configValue(inner, building);
+            if (inner != null && (inner.isObject() || inner.isString() || inner.isBoolean() || inner.isNumber() || inner.isNull())) {
+                return configValue(inner, targetBlock, building);
+            }
+            Jval enabled = value.get("enabled");
+            if (enabled != null && enabled.isBoolean()) return enabled.asBool();
+            Jval text = value.get("text");
+            if (text != null && text.isString()) return text.asString();
+            Jval code = value.get("code");
+            if (code != null && code.isString()) {
+                if (building instanceof LogicBlock.LogicBuild logic) {
+                    return LogicBlock.compress(code.asString(), logic.relativeConnections());
+                }
+                if (targetBlock instanceof LogicBlock) {
+                    return LogicBlock.compress(code.asString(), new Seq<>());
+                }
+                return code.asString();
             }
             Jval item = value.get("item");
-            if (item != null) {
+            if (item != null && item.isString()) {
                 Item parsed = Vars.content.item(item.asString());
                 if (parsed == null) throw new ConfigValueException("not_found", "Unknown item: " + item.asString());
                 return parsed;
             }
             Jval liquid = value.get("liquid");
-            if (liquid != null) {
+            if (liquid != null && liquid.isString()) {
                 Liquid parsed = Vars.content.liquid(liquid.asString());
                 if (parsed == null) throw new ConfigValueException("not_found", "Unknown liquid: " + liquid.asString());
                 return parsed;
             }
             Jval block = value.get("block");
-            if (block != null) {
+            if (block != null && block.isString()) {
                 Block parsed = Vars.content.block(block.asString());
                 if (parsed == null) throw new ConfigValueException("not_found", "Unknown block: " + block.asString());
                 return parsed;
             }
             Jval unit = value.get("unit");
-            if (unit != null) {
+            if (unit != null && unit.isString()) {
                 UnitType parsed = Vars.content.unit(unit.asString());
                 if (parsed == null) throw new ConfigValueException("not_found", "Unknown unit: " + unit.asString());
                 return parsed;
             }
             Jval x = value.get("x");
             Jval y = value.get("y");
-            if (x != null && y != null) return new Point2(x.asInt(), y.asInt());
+            if (x != null && y != null && x.isNumber() && y.isNumber()) return new Point2(x.asInt(), y.asInt());
         }
         throw new ConfigValueException("bad_request", "Unrecognized config value");
     }
@@ -2609,6 +2819,20 @@ public class ProbeMod extends Mod {
     }
 
     boolean configEquals(Object requested, Object applied) {
+        return configEquals(requested, applied, null);
+    }
+
+    boolean configEquals(Object requested, Object applied, Building building) {
+        if (building instanceof LogicBlock.LogicBuild logic) {
+            if (requested instanceof String code) return code.equals(logic.code);
+            if (requested instanceof byte[] a && applied instanceof byte[] b) return Arrays.equals(a, b);
+        }
+        if (requested instanceof byte[] a && applied instanceof byte[] b) {
+            return Arrays.equals(a, b);
+        }
+        if (requested instanceof Point2[] a && applied instanceof Point2[] b) {
+            return Arrays.equals(a, b);
+        }
         if (requested == null || applied == null) return requested == applied;
         if (requested instanceof Item || applied instanceof Item) {
             return String.valueOf(requested).equals(String.valueOf(applied));
@@ -2670,11 +2894,21 @@ public class ProbeMod extends Mod {
         boolean allTerminal = true;
         boolean anyFailed = false;
         for (Jval row : plan.planResults.asArray()) {
+            if (!row.getBool("ok", false)) {
+                anyFailed = true;
+                if (row.get("status") == null) row.put("status", "failed");
+                continue;
+            }
             Jval data = row.get("data");
             String childId = data == null ? "" : data.getString("opId", "");
-            Op child = childId.isEmpty() ? null : ops.get(childId);
+            if (childId.isEmpty()) {
+                // Synchronous idempotent result (e.g. alreadyPresent) is already terminal.
+                row.put("status", "done");
+                continue;
+            }
+            Op child = ops.get(childId);
             if (child == null) {
-                allTerminal = false;
+                // Child op was evicted from the bounded op table; do not stall forever.
                 row.put("status", "unknown");
                 continue;
             }
@@ -3109,7 +3343,7 @@ public class ProbeMod extends Mod {
                     .put("x", tileOf(core.x))
                     .put("y", tileOf(core.y))
                     .put("health", core.health)
-                    .put("maxHealth", core.block.health)
+                    .put("maxHealth", core.maxHealth)
                     .put("itemCapacity", core.block.itemCapacity)
                     .put("unitType", ((CoreBlock) core.block).unitType.name);
             Jval coreItems = Jval.newObject();
@@ -3226,6 +3460,12 @@ public class ProbeMod extends Mod {
     private void drainWithError(String code, String message) {
         Command command;
         while ((command = queue.poll()) != null) {
+            if (command.task != null) {
+                if (command.taskFailure != null) {
+                    command.taskFailure.accept(code, message);
+                }
+                continue;
+            }
             replyError(command, code, message);
         }
     }
@@ -3268,22 +3508,34 @@ public class ProbeMod extends Mod {
         if (count <= 0) return;
         if (flowLastAmounts == null || flowLastAmounts.length != count) {
             flowLastAmounts = new long[count];
-            flowIn = new long[60][count];
-            flowOut = new long[60][count];
+            flowIn = new long[FLOW_BUCKETS][count];
+            flowOut = new long[FLOW_BUCKETS][count];
             for (int i = 0; i < count; i++) flowLastAmounts[i] = assistant.team.items().get(Vars.content.item(i));
             flowLastTick = (long) Vars.state.tick;
             flowObservedBuckets = 0;
             return;
         }
         long now = (long) Vars.state.tick;
-        if (now - flowLastTick >= 60) {
-            // Start a fresh one-second bucket. A long pause/load jump does not
-            // invent production; it simply clears the stale bucket.
-            flowBucket = (flowBucket + 1) % 60;
-            java.util.Arrays.fill(flowIn[flowBucket], 0L);
-            java.util.Arrays.fill(flowOut[flowBucket], 0L);
-            flowObservedBuckets = Math.min(60, flowObservedBuckets + 1);
-            flowLastTick = now;
+        long elapsed = now - flowLastTick;
+        if (elapsed >= 60) {
+            long steps = elapsed / 60;
+            if (steps >= FLOW_WINDOW) {
+                for (int i = 0; i < FLOW_BUCKETS; i++) {
+                    Arrays.fill(flowIn[i], 0L);
+                    Arrays.fill(flowOut[i], 0L);
+                }
+                flowBucket = 0;
+                flowObservedBuckets = 0;
+                flowLastTick = now;
+            } else {
+                for (int step = 0; step < (int) steps; step++) {
+                    flowBucket = (flowBucket + 1) % FLOW_BUCKETS;
+                    Arrays.fill(flowIn[flowBucket], 0L);
+                    Arrays.fill(flowOut[flowBucket], 0L);
+                }
+                flowObservedBuckets = Math.min(FLOW_WINDOW, flowObservedBuckets + (int) steps);
+                flowLastTick += steps * 60;
+            }
         }
         for (int i = 0; i < count; i++) {
             Item item = Vars.content.item(i);
@@ -3315,7 +3567,7 @@ public class ProbeMod extends Mod {
                 if (elapsed >= 60) {
                     long steps = elapsed / 60;
                     if (steps >= BUILDING_FLOW_WINDOW) {
-                        for (int i = 0; i < BUILDING_FLOW_WINDOW; i++) {
+                        for (int i = 0; i < BUILDING_FLOW_BUCKETS; i++) {
                             Arrays.fill(flow.itemIn[i], 0L);
                             Arrays.fill(flow.itemOut[i], 0L);
                         }
@@ -3323,17 +3575,18 @@ public class ProbeMod extends Mod {
                         Arrays.fill(flow.delivered, 0L);
                         flow.bucket = 0;
                         flow.observedBuckets = 0;
+                        flow.lastTick = now;
                     } else {
                         for (int step = 0; step < (int) steps; step++) {
-                            flow.bucket = (flow.bucket + 1) % BUILDING_FLOW_WINDOW;
+                            flow.bucket = (flow.bucket + 1) % BUILDING_FLOW_BUCKETS;
                             Arrays.fill(flow.itemIn[flow.bucket], 0L);
                             Arrays.fill(flow.itemOut[flow.bucket], 0L);
                             flow.inserted[flow.bucket] = 0L;
                             flow.delivered[flow.bucket] = 0L;
                         }
                         flow.observedBuckets = Math.min(BUILDING_FLOW_WINDOW, flow.observedBuckets + (int) steps);
+                        flow.lastTick += steps * 60;
                     }
-                    flow.lastTick = now;
                 }
                 sampleBuildingFlow(flow, building);
             }
@@ -3343,8 +3596,8 @@ public class ProbeMod extends Mod {
     private void initializeBuildingFlow(BuildingFlow flow, Building building, long now) {
         int count = Vars.content.items().size;
         flow.lastItems = new long[count];
-        flow.itemIn = new long[BUILDING_FLOW_WINDOW][count];
-        flow.itemOut = new long[BUILDING_FLOW_WINDOW][count];
+        flow.itemIn = new long[BUILDING_FLOW_BUCKETS][count];
+        flow.itemOut = new long[BUILDING_FLOW_BUCKETS][count];
         ItemModule items = building.items;
         for (int i = 0; i < count; i++) {
             flow.lastItems[i] = items == null ? 0L : items.get(Vars.content.item(i));
@@ -3377,6 +3630,8 @@ public class ProbeMod extends Mod {
         if (building instanceof Conveyor.ConveyorBuild belt) {
             int len = Math.max(0, Math.min(belt.len, 3));
             if (flow.initializedQueue) {
+                float headY = len > 0 && belt.ys != null && belt.ys.length >= len ? belt.ys[len - 1] : -1f;
+                float tailY = len > 0 && belt.ys != null && belt.ys.length >= 1 ? belt.ys[0] : -1f;
                 if (len > flow.previousQueueLength) {
                     flow.inserted[flow.bucket] += len - flow.previousQueueLength;
                 } else if (len < flow.previousQueueLength) {
@@ -3384,10 +3639,14 @@ public class ProbeMod extends Mod {
                 } else if (len > 0) {
                     Item previousHead = flow.previousQueue[flow.previousQueueLength - 1];
                     Item currentHead = belt.ids[len - 1];
-                    if (previousHead != currentHead) flow.delivered[flow.bucket]++;
+                    if (previousHead != currentHead || (flow.previousHeadY >= 0f && headY < flow.previousHeadY - 0.05f)) {
+                        flow.delivered[flow.bucket]++;
+                    }
                     Item previousTail = flow.previousQueue[0];
                     Item currentTail = belt.ids[0];
-                    if (previousTail != currentTail) flow.inserted[flow.bucket]++;
+                    if (previousTail != currentTail || (flow.previousTailY >= 0f && tailY < flow.previousTailY - 0.05f)) {
+                        flow.inserted[flow.bucket]++;
+                    }
                 }
             }
             copyConveyorQueue(flow, belt);
@@ -3400,6 +3659,8 @@ public class ProbeMod extends Mod {
             flow.previousQueue[i] = i < len ? belt.ids[i] : null;
         }
         flow.previousQueueLength = len;
+        flow.previousHeadY = len > 0 && belt.ys != null && belt.ys.length >= len ? belt.ys[len - 1] : -1f;
+        flow.previousTailY = len > 0 && belt.ys != null && belt.ys.length >= 1 ? belt.ys[0] : -1f;
     }
 
     BuildingFlow registerBuildingFlow(Building building) {
@@ -3425,10 +3686,24 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private long sumBuildingBuckets(long[][] values, int item, int windowSeconds, int currentBucket) {
+    private long sumBuildingBuckets(long[][] values, int item, int available, int currentBucket) {
+        if (available <= 0) {
+            return values[currentBucket][item];
+        }
         long total = 0L;
-        for (int bucket = 0; bucket < windowSeconds; bucket++) {
-            total += values[(currentBucket - bucket + BUILDING_FLOW_WINDOW) % BUILDING_FLOW_WINDOW][item];
+        for (int k = 0; k < available; k++) {
+            total += values[(currentBucket - 1 - k + BUILDING_FLOW_BUCKETS) % BUILDING_FLOW_BUCKETS][item];
+        }
+        return total;
+    }
+
+    private long sumBuildingScalar(long[] values, int available, int currentBucket) {
+        if (available <= 0) {
+            return values[currentBucket];
+        }
+        long total = 0L;
+        for (int k = 0; k < available; k++) {
+            total += values[(currentBucket - 1 - k + BUILDING_FLOW_BUCKETS) % BUILDING_FLOW_BUCKETS];
         }
         return total;
     }
@@ -3463,8 +3738,8 @@ public class ProbeMod extends Mod {
             boolean capacityFull = capacity > 0 && building.items != null && building.items.total() >= capacity;
             for (int i = 0; i < count; i++) {
                 Item item = Vars.content.item(i);
-                long in = sumBuildingBuckets(flow.itemIn, i, windowSeconds, flow.bucket);
-                long out = sumBuildingBuckets(flow.itemOut, i, windowSeconds, flow.bucket);
+                long in = sumBuildingBuckets(flow.itemIn, i, available, flow.bucket);
+                long out = sumBuildingBuckets(flow.itemOut, i, available, flow.bucket);
                 double inRate = in / (double) denominator;
                 double outRate = out / (double) denominator;
                 Jval entry = Jval.newObject()
@@ -3488,12 +3763,8 @@ public class ProbeMod extends Mod {
                 .put("saturated", saturated);
 
         if (building instanceof Conveyor.ConveyorBuild belt) {
-            long inserted = 0L, delivered = 0L;
-            for (int bucket = 0; bucket < windowSeconds; bucket++) {
-                int index = (flow.bucket - bucket + BUILDING_FLOW_WINDOW) % BUILDING_FLOW_WINDOW;
-                inserted += flow.inserted[index];
-                delivered += flow.delivered[index];
-            }
+            long inserted = sumBuildingScalar(flow.inserted, available, flow.bucket);
+            long delivered = sumBuildingScalar(flow.delivered, available, flow.bucket);
             result.put("conveyor", Jval.newObject()
                     .put("beltSpeed", belt.block instanceof Conveyor conveyor ? conveyor.displayedSpeed : 0f)
                     .put("insertedPerSecond", inserted / (double) denominator)
@@ -3561,11 +3832,18 @@ public class ProbeMod extends Mod {
         int capacity = 0;
         for (CoreBuild core : assistant.team.cores()) capacity += core.block.itemCapacity;
         long[] in = new long[count], out = new long[count];
-        for (int bucket = 0; bucket < windowSeconds; bucket++) {
-            int idx = (flowBucket - bucket + 60) % 60;
+        if (available <= 0) {
             for (int i = 0; i < count; i++) {
-                in[i] += flowIn[idx][i];
-                out[i] += flowOut[idx][i];
+                in[i] += flowIn[flowBucket][i];
+                out[i] += flowOut[flowBucket][i];
+            }
+        } else {
+            for (int k = 0; k < available; k++) {
+                int idx = (flowBucket - 1 - k + FLOW_BUCKETS) % FLOW_BUCKETS;
+                for (int i = 0; i < count; i++) {
+                    in[i] += flowIn[idx][i];
+                    out[i] += flowOut[idx][i];
+                }
             }
         }
         ItemModule teamItems = assistant.team.items();
@@ -3628,13 +3906,13 @@ public class ProbeMod extends Mod {
                         constructionTargets[index] = (short) construction.current.id;
                         flagBits |= 16;
                     }
-                    solids[index] = (short) (tile.block().solid ? 1 : 0);
+                    solids[index] = (short) (tile.solid() ? 1 : 0);
                 }
                 flags[index] = (short) flagBits;
             }
         }
         long revision = ++mapRevision;
-        MapSnapshot snapshot = new MapSnapshot(revision, width, height, blocks, teams, drops, solids,
+        MapSnapshot snapshot = new MapSnapshot(revision, width, height, fogActive(), blocks, teams, drops, solids,
                 floors, overlays, flags, constructionTargets);
         synchronized (mapSnapshots) {
             mapSnapshots.put(revision, snapshot);
@@ -3655,7 +3933,7 @@ public class ProbeMod extends Mod {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", DATA_PORT), 0);
             server.createContext("/data", dataPlane::handleData);
-            server.setExecutor(Executors.newCachedThreadPool());
+            server.setExecutor(HttpServer.newDaemonExecutor("mindustry-agent-data"));
             server.start();
             Log.info("[mindustry-agent] data plane started: " + dataBaseUrl);
         } catch (IOException error) {
@@ -3689,7 +3967,7 @@ public class ProbeMod extends Mod {
             server.createContext("/", sessionApi::handleSession);
             server.createContext("/data", dataPlane::handleData);
             server.createContext("/mcp", sessionApi::handleMcp);
-            server.setExecutor(Executors.newCachedThreadPool());
+            server.setExecutor(HttpServer.newDaemonExecutor("mindustry-agent-session"));
             server.start();
             sessionServer = server;
             Log.info("[mindustry-agent] session API listening on " + sessionBind + ":" + sessionPort);
@@ -3712,15 +3990,15 @@ public class ProbeMod extends Mod {
         if (previousServer != null) previousServer.stop();
         sessionPort = port;
         sessionBind = lan ? "0.0.0.0" : SESSION_BIND_DEFAULT;
-        if (Core.settings != null) {
-            Core.settings.put(SESSION_PORT_SETTING, port);
-            Core.settings.put(SESSION_LAN_SETTING, lan);
-        }
         if (!startSessionServer()) {
             sessionPort = previousPort;
             sessionBind = previousBind;
             startSessionServer();
             return false;
+        }
+        if (Core.settings != null) {
+            Core.settings.put(SESSION_PORT_SETTING, port);
+            Core.settings.put(SESSION_LAN_SETTING, lan);
         }
         if (EXPOSE_SESSION) writeDiscovery();
         return true;
@@ -3747,19 +4025,39 @@ public class ProbeMod extends Mod {
         return urls;
     }
 
-    private volatile boolean guideFallbackUsed = false;
-
     /** Build the category contents directly; the settings dialog already provides the scroll pane and menu. */
 
     private void startSocket() {
         Thread thread = new Thread(() -> {
-            try (ServerSocket server = new ServerSocket(PORT, 50, InetAddress.getByName("127.0.0.1"))) {
+            try (ServerSocket server = new ServerSocket()) {
+                server.setReuseAddress(true);
+                server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 50);
                 writeDiscovery();
                 while (true) {
                     Socket socket = server.accept();
-                    Thread client = new Thread(() -> clientLoop(socket), "mindustry-agent-client");
-                    client.setDaemon(true);
-                    client.start();
+                    if (!rawSocketPermits.tryAcquire()) {
+                        try {
+                            socket.close();
+                        } catch (IOException ignored) {
+                        }
+                        continue;
+                    }
+                    try {
+                        socket.setSoTimeout(RAW_LINE_TIMEOUT_MS);
+                    } catch (IOException ignored) {
+                    }
+                    try {
+                        Thread client = new Thread(() -> clientLoop(socket), "mindustry-agent-client");
+                        client.setDaemon(true);
+                        client.start();
+                    } catch (Throwable error) {
+                        rawSocketPermits.release();
+                        try {
+                            socket.close();
+                        } catch (IOException ignored) {
+                        }
+                        Log.err("[mindustry-agent] failed to start client thread", error);
+                    }
                 }
             } catch (IOException error) {
                 Log.err("[mindustry-agent] socket server failed", error);
@@ -3791,11 +4089,97 @@ public class ProbeMod extends Mod {
     }
 
     String requestDataBaseUrl(HttpExchange exchange) {
+        if (exchange != null) {
+            String host = exchange.getRequestHeaders().getFirst("Host");
+            if (host != null) {
+                String trimmed = host.trim();
+                List<String> allowed = new ArrayList<>();
+                allowed.add("127.0.0.1:" + sessionPort);
+                allowed.add("localhost:" + sessionPort);
+                allowed.add("[::1]:" + sessionPort);
+                if ("0.0.0.0".equals(sessionBind)) {
+                    for (String url : lanSessionUrls()) {
+                        if (url.startsWith("http://")) {
+                            allowed.add(url.substring("http://".length()));
+                        }
+                    }
+                } else if (sessionBind != null && !sessionBind.isEmpty()) {
+                    allowed.add(sessionBind + ":" + sessionPort);
+                }
+                for (String entry : allowed) {
+                    if (trimmed.equalsIgnoreCase(entry)) {
+                        return "http://" + entry + "/data";
+                    }
+                }
+            }
+        }
         return sessionApi.preferredSessionUrl() + "/data";
+    }
+
+    private static boolean isSymbolicLink(File file) {
+        try {
+            Class<?> filesClass = Class.forName("java.nio.file.Files");
+            Class<?> pathClass = Class.forName("java.nio.file.Path");
+            Object path = File.class.getMethod("toPath").invoke(file);
+            Object result = filesClass.getMethod("isSymbolicLink", pathClass).invoke(null, path);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean atomicReplace(File source, File target) {
+        try {
+            Class<?> filesClass = Class.forName("java.nio.file.Files");
+            Class<?> pathClass = Class.forName("java.nio.file.Path");
+            Class<?> copyOptionClass = Class.forName("java.nio.file.CopyOption");
+            Class<? extends Enum> standardOpt = (Class<? extends Enum>) Class.forName("java.nio.file.StandardCopyOption");
+            Object options = java.lang.reflect.Array.newInstance(copyOptionClass, 2);
+            java.lang.reflect.Array.set(options, 0, Enum.valueOf(standardOpt, "REPLACE_EXISTING"));
+            java.lang.reflect.Array.set(options, 1, Enum.valueOf(standardOpt, "ATOMIC_MOVE"));
+            Object srcPath = File.class.getMethod("toPath").invoke(source);
+            Object dstPath = File.class.getMethod("toPath").invoke(target);
+            filesClass.getMethod("move", pathClass, pathClass, options.getClass()).invoke(null, srcPath, dstPath, options);
+            return true;
+        } catch (Throwable ignored) {
+            return source.renameTo(target);
+        }
+    }
+
+    private static void setOwnerOnlyPermissions(File file, boolean directory) {
+        try {
+            file.setReadable(false, false);
+            file.setWritable(false, false);
+            if (directory) file.setExecutable(false, false);
+            file.setReadable(true, true);
+            file.setWritable(true, true);
+            if (directory) file.setExecutable(true, true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void registerDiscoveryShutdownHook(File file) {
+        activeDiscoveryFile = file;
+        if (shutdownHookRegistered) return;
+        synchronized (this) {
+            if (shutdownHookRegistered) return;
+            shutdownHookRegistered = true;
+            try {
+                Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                    File current = activeDiscoveryFile;
+                    if (current != null && current.exists() && !isSymbolicLink(current)) {
+                        current.delete();
+                    }
+                }, "mindustry-agent-cleanup"));
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     void writeDiscovery() {
         try {
+            DataTokenState data = currentDataToken();
             String json = Jval.newObject()
                     .put("port", PORT)
                     .put("token", token)
@@ -3803,8 +4187,8 @@ public class ProbeMod extends Mod {
                     .put("version", VERSION)
                     .put("requireAuth", requireAuth)
                     .put("dataPort", DATA_PORT)
-                    .put("dataToken", dataToken)
-                    .put("dataTokenExpires", dataTokenExpires)
+                    .put("dataToken", data.token)
+                    .put("dataTokenExpires", data.expires)
                     .put("dataRateLimit", dataRateLimit)
                     .put("dataBaseUrl", dataBaseUrl)
                     .put("sessionPort", sessionPort)
@@ -3823,37 +4207,113 @@ public class ProbeMod extends Mod {
                 Log.info("[mindustry-agent] discovery written: " + file.absolutePath());
                 return;
             }
-            File directory = new File(System.getProperty("java.io.tmpdir"), "mindustry-agent-probe");
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw new IOException("cannot create discovery directory: " + directory);
+            String overridePath = System.getenv("PROBE_DISCOVERY");
+            File file = (overridePath != null && !overridePath.trim().isEmpty())
+                    ? new File(overridePath.trim())
+                    : new File(new File(System.getProperty("java.io.tmpdir"), "mindustry-agent-probe"), "bridge-info.json");
+            File directory = file.getParentFile();
+            if (directory != null) {
+                if (directory.exists() && isSymbolicLink(directory)) {
+                    throw new IOException("refusing symlink discovery directory: " + directory);
+                }
+                if (!directory.exists() && !directory.mkdirs()) {
+                    throw new IOException("cannot create discovery directory: " + directory);
+                }
+                setOwnerOnlyPermissions(directory, true);
             }
-            File file = new File(directory, "bridge-info.json");
-            try (FileOutputStream output = new FileOutputStream(file)) {
-                output.write(json.getBytes(StandardCharsets.UTF_8));
+            if (file.exists() && isSymbolicLink(file)) {
+                throw new IOException("refusing symlink discovery file: " + file);
             }
+            File temp = File.createTempFile("bridge-info-", ".tmp", directory);
+            boolean moved = false;
             try {
-                file.setReadable(false, false);
-                file.setWritable(false, false);
-                file.setReadable(true, true);
-                file.setWritable(true, true);
-            } catch (Throwable ignored) {
+                setOwnerOnlyPermissions(temp, false);
+                try (FileOutputStream output = new FileOutputStream(temp)) {
+                    output.write(json.getBytes(StandardCharsets.UTF_8));
+                }
+                if (!atomicReplace(temp, file)) {
+                    throw new IOException("failed to replace discovery file: " + file);
+                }
+                moved = true;
+                setOwnerOnlyPermissions(file, false);
+            } finally {
+                if (!moved) temp.delete();
             }
+            registerDiscoveryShutdownHook(file);
             Log.info("[mindustry-agent] discovery written: " + file);
         } catch (IOException error) {
             Log.err("[mindustry-agent] failed to write discovery file", error);
         }
     }
 
+    private static final int MAX_RAW_LINE_BYTES = 1024 * 1024;
+
+    private String readBoundedLine(InputStream input) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        long idleStarted = System.currentTimeMillis();
+        int value;
+        while (true) {
+            try {
+                value = input.read();
+            } catch (SocketTimeoutException error) {
+                if (buffer.size() > 0) throw error;
+                if (rawSocketIdleTimeoutMs > 0 && System.currentTimeMillis() - idleStarted >= rawSocketIdleTimeoutMs) {
+                    throw new IdleTimeoutException();
+                }
+                continue;
+            }
+            if (value == -1) break;
+            if (value == '\n') break;
+            if (value != '\r') buffer.write(value);
+            if (buffer.size() > MAX_RAW_LINE_BYTES) {
+                throw new LineTooLongException();
+            }
+        }
+        if (value == -1 && buffer.size() == 0) return null;
+        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static final class LineTooLongException extends IOException {
+        LineTooLongException() {
+            super("line too long");
+        }
+    }
+
+    private static final class IdleTimeoutException extends IOException {
+        IdleTimeoutException() {
+            super("idle timeout");
+        }
+    }
+
     private void clientLoop(Socket socket) {
         try (Socket s = socket;
-             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+             InputStream in = new java.io.BufferedInputStream(s.getInputStream());
              BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = in.readLine()) != null) {
-                if (line.trim().isEmpty()) continue;
+            while (true) {
                 try {
-                    queue.add(new Command(Jval.read(line), out));
+                    line = readBoundedLine(in);
+                } catch (IdleTimeoutException error) {
+                    break;
+                } catch (LineTooLongException error) {
+                    synchronized (out) {
+                        out.write(Jval.newObject()
+                                .put("ok", false)
+                                .put("error", Jval.newObject().put("code", "line_too_long").put("message", "request line exceeds 1 MiB"))
+                                .toString(Jval.Jformat.plain));
+                        out.newLine();
+                        out.flush();
+                    }
+                    break;
+                }
+                if (line == null) break;
+                if (line.trim().isEmpty()) continue;
+                Jval parsed;
+                try {
+                    parsed = Jval.read(line);
                 } catch (Throwable error) {
+                    // Reject and close immediately on non-JSON input to block
+                    // cross-protocol browser HTTP-to-TCP CSRF requests.
                     synchronized (out) {
                         out.write(Jval.newObject()
                                 .put("ok", false)
@@ -3862,10 +4322,25 @@ public class ProbeMod extends Mod {
                         out.newLine();
                         out.flush();
                     }
+                    break;
                 }
+                if (parsed == null || !parsed.isObject()) {
+                    synchronized (out) {
+                        out.write(Jval.newObject()
+                                .put("ok", false)
+                                .put("error", Jval.newObject().put("code", "bad_json").put("message", "request must be a JSON object"))
+                                .toString(Jval.Jformat.plain));
+                        out.newLine();
+                        out.flush();
+                    }
+                    break;
+                }
+                queue.add(new Command(parsed, out));
             }
         } catch (IOException error) {
             Log.err("[mindustry-agent] client failed", error);
+        } finally {
+            rawSocketPermits.release();
         }
     }
 
@@ -3873,6 +4348,8 @@ public class ProbeMod extends Mod {
         final Jval request;
         final BufferedWriter out;
         final Consumer<Jval> sink;
+        final Runnable task;
+        final BiConsumer<String, String> taskFailure;
         volatile boolean started;
         volatile boolean cancelled;
 
@@ -3880,12 +4357,24 @@ public class ProbeMod extends Mod {
             this.request = request;
             this.out = out;
             this.sink = null;
+            this.task = null;
+            this.taskFailure = null;
         }
 
         Command(Jval request, Consumer<Jval> sink) {
             this.request = request;
             this.out = null;
             this.sink = sink;
+            this.task = null;
+            this.taskFailure = null;
+        }
+
+        Command(Runnable task, BiConsumer<String, String> taskFailure) {
+            this.request = null;
+            this.out = null;
+            this.sink = null;
+            this.task = task;
+            this.taskFailure = taskFailure;
         }
 
         void send(Jval response) {
@@ -3893,6 +4382,7 @@ public class ProbeMod extends Mod {
                 sink.accept(response);
                 return;
             }
+            if (out == null) return;
             try {
                 synchronized (out) {
                     out.write(response.toString(Jval.Jformat.plain));
@@ -3905,7 +4395,15 @@ public class ProbeMod extends Mod {
         }
     }
 
-    private static final class OpCapacityException extends RuntimeException {
+    static final class GameTaskException extends Exception {
+        final String code;
+        GameTaskException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    static final class OpCapacityException extends RuntimeException {
         OpCapacityException() {
             super("too many live operations");
         }
@@ -3922,9 +4420,11 @@ public class ProbeMod extends Mod {
     static final class CachedResponse {
         final int status;
         final String body;
-        CachedResponse(int status, String body) {
+        final String fingerprint;
+        CachedResponse(int status, String body, String fingerprint) {
             this.status = status;
             this.body = body;
+            this.fingerprint = fingerprint;
         }
     }
 
@@ -3935,6 +4435,7 @@ public class ProbeMod extends Mod {
         float progress;
         float arriveRadius;
         float startDistance;
+        Vec2 moveTarget;
         double timeoutTick;
         double createdTick;
         Jval data;
@@ -3996,9 +4497,11 @@ public class ProbeMod extends Mod {
         volatile boolean boosting;
         volatile Teamc attackEntity;
         volatile Vec2 attackPosition;
+        volatile Building repairTarget;
         Vec2 pathTarget;
         List<Vec2> path = Collections.emptyList();
         int pathIndex;
+        double lastPathTick = -100;
 
         @Override
         public void unit(Unit unit) {
@@ -4015,8 +4518,30 @@ public class ProbeMod extends Mod {
             if (unit == null) return;
             if (unit.type.canBoost) unit.updateBoosting(boosting);
 
+            if (repairTarget != null) {
+                if (!repairTarget.isValid() || repairTarget.health <= 0f || repairTarget.health >= repairTarget.maxHealth) {
+                    repairTarget = null;
+                    unit.controlWeapons(false);
+                    unit.isShooting = false;
+                } else {
+                    float range = healRange(unit);
+                    if (unit.within(repairTarget, range)) {
+                        unit.aim(repairTarget);
+                        unit.controlWeapons(true);
+                        unit.isShooting = true;
+                    } else {
+                        unit.controlWeapons(false);
+                        unit.isShooting = false;
+                    }
+                    clearPath();
+                    unit.moveAt(new Vec2());
+                    unit.vel.setZero();
+                    return;
+                }
+            }
+
             if (followTarget != null) {
-                if (followTarget.dead || followTarget.health <= 0) {
+                if (followTarget.dead || !followTarget.isValid() || followTarget.health <= 0) {
                     followTarget = null;
                 } else {
                     float distance = (float) Math.hypot(followTarget.x - unit.x, followTarget.y - unit.y);
@@ -4030,21 +4555,29 @@ public class ProbeMod extends Mod {
             }
 
             if (attackPosition != null) {
-                if (attackEntity instanceof Unit targetUnit && (targetUnit.dead || targetUnit.health <= 0)) {
+                if (attackEntity instanceof Unit targetUnit && (targetUnit.dead || !targetUnit.isValid() || targetUnit.health <= 0)) {
                     attackEntity = null;
                     attackPosition = null;
-                } else if (attackEntity instanceof Building targetBuilding && targetBuilding.health <= 0) {
+                    unit.controlWeapons(false);
+                    unit.isShooting = false;
+                } else if (attackEntity instanceof Building targetBuilding && (!targetBuilding.isValid() || targetBuilding.health <= 0)) {
                     attackEntity = null;
                     attackPosition = null;
+                    unit.controlWeapons(false);
+                    unit.isShooting = false;
                 } else {
+                    if (attackEntity != null) {
+                        attackPosition.set(attackEntity.getX(), attackEntity.getY());
+                    }
                     float range = 0f;
                     for (var weapon : unit.type.weapons) {
                         range = Math.max(range, weapon.range());
                     }
                     float distance = (float) Math.hypot(attackPosition.x - unit.x, attackPosition.y - unit.y);
-                    unit.aimX = attackPosition.x;
-                    unit.aimY = attackPosition.y;
-                    unit.isShooting = distance <= range;
+                    boolean inRange = distance <= range;
+                    unit.aim(attackPosition.x, attackPosition.y);
+                    unit.controlWeapons(inRange);
+                    unit.isShooting = inRange;
                     if (distance > Math.max(8f, range * 0.8f)) {
                         moveToward(attackPosition);
                     } else {
@@ -4071,8 +4604,12 @@ public class ProbeMod extends Mod {
 
         void moveToward(Vec2 destination) {
             if (unit == null) return;
-            if (pathTarget == null || Math.hypot(pathTarget.x - destination.x, pathTarget.y - destination.y) > 4f) {
+            boolean needRepath = pathTarget == null
+                    || (Math.hypot(pathTarget.x - destination.x, pathTarget.y - destination.y) > 4f
+                    && Vars.state.tick - lastPathTick >= 10);
+            if (needRepath) {
                 pathTarget = new Vec2(destination);
+                lastPathTick = Vars.state.tick;
                 path = findPath(destination);
                 pathIndex = 0;
             }
@@ -4093,10 +4630,10 @@ public class ProbeMod extends Mod {
             if (unit == null || unit.type.flying || unit.dead) return Collections.emptyList();
             int width = Vars.world.width();
             int height = Vars.world.height();
-            int startX = Math.max(0, Math.min(width - 1, (int) (unit.x / 8f)));
-            int startY = Math.max(0, Math.min(height - 1, (int) (unit.y / 8f)));
-            int goalX = Math.max(0, Math.min(width - 1, (int) (destination.x / 8f)));
-            int goalY = Math.max(0, Math.min(height - 1, (int) (destination.y / 8f)));
+            int startX = Math.max(0, Math.min(width - 1, World.toTile(unit.x)));
+            int startY = Math.max(0, Math.min(height - 1, World.toTile(unit.y)));
+            int goalX = Math.max(0, Math.min(width - 1, World.toTile(destination.x)));
+            int goalY = Math.max(0, Math.min(height - 1, World.toTile(destination.y)));
             int start = startY * width + startX;
             int goal = goalY * width + goalX;
             if (start == goal) return Collections.emptyList();
@@ -4110,8 +4647,11 @@ public class ProbeMod extends Mod {
             int[] offsetsX = { 1, -1, 0, 0, 1, 1, -1, -1 };
             int[] offsetsY = { 0, 0, 1, -1, 1, -1, 1, -1 };
             boolean found = false;
-            while (!queue.isEmpty() && !found) {
+            int expanded = 0;
+            final int maxExpanded = 16384;
+            while (!queue.isEmpty() && !found && expanded < maxExpanded) {
                 int current = queue.poll();
+                expanded++;
                 int cx = current % width;
                 int cy = current / width;
                 for (int i = 0; i < offsetsX.length; i++) {
@@ -4121,13 +4661,10 @@ public class ProbeMod extends Mod {
                     int next = ny * width + nx;
                     if (visited[next]) continue;
                     if (next != goal) {
-                        Tile tile = Vars.world.tile(nx, ny);
-                        if (tile == null || tile.block().solid) continue;
+                        if (!unit.canPass(nx, ny)) continue;
                     }
                     if (offsetsX[i] != 0 && offsetsY[i] != 0) {
-                        Tile sideA = Vars.world.tile(cx + offsetsX[i], cy);
-                        Tile sideB = Vars.world.tile(cx, cy + offsetsY[i]);
-                        if (sideA == null || sideB == null || sideA.block().solid || sideB.block().solid) continue;
+                        if (!unit.canPass(cx + offsetsX[i], cy) || !unit.canPass(cx, cy + offsetsY[i])) continue;
                     }
                     visited[next] = true;
                     previous[next] = current;
@@ -4144,7 +4681,7 @@ public class ProbeMod extends Mod {
             while (current != start && current >= 0) {
                 int x = current % width;
                 int y = current / width;
-                result.add(new Vec2(x * 8f + 4f, y * 8f + 4f));
+                result.add(new Vec2(x * 8f, y * 8f));
                 current = previous[current];
             }
             java.util.Collections.reverse(result);
@@ -4153,11 +4690,13 @@ public class ProbeMod extends Mod {
 
         @Override
         public void removed(Unit unit) {
+            if (this.unit != unit) return;
             this.unit = null;
             this.target = null;
             this.attackEntity = null;
             this.attackPosition = null;
             this.followTarget = null;
+            this.repairTarget = null;
         }
     }
 }

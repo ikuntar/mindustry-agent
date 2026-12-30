@@ -1,132 +1,28 @@
 package ai.probe;
 
-import arc.Events;
-import arc.files.Fi;
-import arc.Core;
-import arc.scene.ui.CheckBox;
-import arc.scene.ui.Label;
-import arc.scene.ui.TextArea;
-import arc.scene.ui.TextField;
-import arc.math.Mathf;
-import arc.math.geom.Geometry;
-import arc.math.geom.Point2;
 import arc.math.geom.Position;
 import arc.math.geom.Vec2;
-import arc.struct.Seq;
-import arc.util.Log;
-import arc.util.Time;
 import arc.util.serialization.Jval;
 import mindustry.Vars;
 import mindustry.ai.UnitCommand;
 import mindustry.ai.UnitStance;
 import mindustry.ai.types.CommandAI;
-import mindustry.entities.units.BuildPlan;
-import mindustry.entities.units.UnitController;
-import mindustry.game.EventType;
-import mindustry.game.Gamemode;
-import mindustry.game.Team;
-import mindustry.game.Rules;
-import mindustry.ctype.UnlockableContent;
-import mindustry.content.Blocks;
-import mindustry.content.TechTree;
+import mindustry.core.World;
 import mindustry.gen.Building;
-import mindustry.gen.BlockUnitc;
-import mindustry.gen.Payloadc;
 import mindustry.gen.Call;
-import mindustry.gen.Groups;
+import mindustry.gen.Payloadc;
 import mindustry.gen.Teamc;
 import mindustry.gen.Unit;
-import mindustry.mod.Mod;
 import mindustry.type.Item;
-import mindustry.type.ItemStack;
-import mindustry.type.Liquid;
-import mindustry.logic.LAccess;
-import mindustry.logic.Senseable;
-import mindustry.type.LiquidStack;
-import mindustry.type.PayloadStack;
-import mindustry.type.SectorPreset;
-import mindustry.type.UnitType;
-import mindustry.type.Weapon;
-import mindustry.entities.bullet.BulletType;
-import mindustry.ui.dialogs.BaseDialog;
-import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
-import mindustry.world.Block;
-import mindustry.world.Build;
-import mindustry.world.consumers.ConsumePower;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquids;
-import mindustry.world.consumers.ConsumeLiquid;
-import mindustry.world.blocks.power.PowerGenerator;
-import mindustry.world.blocks.power.PowerNode;
-import mindustry.world.blocks.distribution.Conveyor;
-import mindustry.world.blocks.distribution.ItemBridge;
-import mindustry.world.blocks.distribution.BufferedItemBridge;
-import mindustry.world.blocks.defense.Wall;
-import mindustry.world.blocks.defense.turrets.ItemTurret;
-import mindustry.world.blocks.defense.turrets.LiquidTurret;
-import mindustry.world.blocks.logic.LogicBlock;
-import mindustry.world.blocks.production.BeamDrill;
-import mindustry.world.blocks.production.BurstDrill;
-import mindustry.world.blocks.production.Drill;
-import mindustry.world.blocks.production.GenericCrafter;
-import mindustry.world.blocks.production.Pump;
-import mindustry.world.blocks.production.Separator;
-import mindustry.world.blocks.production.WallCrafter;
-import mindustry.core.World;
 import mindustry.world.Tile;
-import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.ControlBlock;
+import mindustry.world.blocks.defense.turrets.Turret;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
-import mindustry.world.blocks.defense.turrets.Turret;
-import mindustry.world.blocks.payloads.Payload;
-import mindustry.world.blocks.payloads.UnitPayload;
-import mindustry.world.blocks.power.PowerGraph;
-import mindustry.world.blocks.payloads.BuildPayload;
-import mindustry.world.blocks.units.UnitFactory;
-import mindustry.world.blocks.units.Reconstructor;
-import mindustry.world.blocks.units.UnitAssembler;
-import mindustry.world.blocks.environment.Floor;
-import mindustry.world.modules.ItemModule;
-import ai.probe.http.HttpExchange;
-import ai.probe.http.HttpServer;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.Enumeration;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.ArrayDeque;
+import mindustry.world.meta.BuildVisibility;
+
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.Executors;
 
 /** Action handlers split out of the probe command dispatch. */
 final class UnitActions {
@@ -136,11 +32,16 @@ final class UnitActions {
         this.mod = mod;
     }
 
-    void handleCommandUnits(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
+    private boolean requireLiveAssistant(ProbeMod.Command command) {
+        if (mod.assistant == null || mod.assistant.dead || !mod.assistant.isValid()) {
+            mod.replyError(command, "no_assistant", "Assistant is not spawned or is dead");
+            return false;
         }
+        return true;
+    }
+
+    void handleCommandUnits(ProbeMod.Command command, Jval request, String op) {
+        if (!requireLiveAssistant(command)) return;
         UnitCommand unitCommand = Vars.content.unitCommand(request.getString("command", ""));
         if (unitCommand == null) {
             mod.replyError(command, "bad_request", "Unknown unit command");
@@ -153,11 +54,19 @@ final class UnitActions {
         }
         Jval target = request.get("target");
         boolean queue = request.getBool("queue", false);
-        Jval commanded = Jval.newArray();
+
+        // Pass 1: validate all units and target before mutating any state.
+        List<CommandAI> validated = new ArrayList<>();
+        List<Integer> validatedIds = new ArrayList<>();
         for (Jval idValue : ids.asArray()) {
-            Unit unit = Groups.unit.getByID(idValue.asInt());
-            if (unit == null || unit.dead) {
-                mod.replyError(command, "unit_not_found", "Unit " + idValue.asInt() + " not found");
+            if (idValue == null || !idValue.isNumber()) {
+                mod.replyError(command, "bad_request", "unitIds must contain integers");
+                return;
+            }
+            int id = idValue.asInt();
+            Unit unit = mindustry.gen.Groups.unit.getByID(id);
+            if (unit == null || unit.dead || !mod.unitVisible(unit)) {
+                mod.replyError(command, "unit_not_found", "Unit " + id + " not found");
                 return;
             }
             if (unit.team != mod.assistant.team) {
@@ -172,40 +81,64 @@ final class UnitActions {
                 mod.replyError(command, "not_commandable", "Unit type does not allow command " + unitCommand.name);
                 return;
             }
-            commandAI.command(unitCommand);
-            if (target != null && target.get("x") != null && target.get("y") != null) {
-                Vec2 position = new Vec2(mod.worldOf(target.get("x").asFloat()), mod.worldOf(target.get("y").asFloat()));
-                if (queue) {
-                    commandAI.commandQueue(position);
-                } else {
-                    commandAI.commandPosition(position);
+            validated.add(commandAI);
+            validatedIds.add(unit.id);
+        }
+
+        Vec2 targetPosition = null;
+        Unit targetUnit = null;
+        Building targetBuilding = null;
+        if (target != null && target.isObject()) {
+            if (target.get("x") != null && target.get("y") != null) {
+                if (!target.get("x").isNumber() || !target.get("y").isNumber()) {
+                    mod.replyError(command, "bad_request", "target x/y must be numeric");
+                    return;
                 }
-            } else if (target != null && target.get("unitId") != null) {
-                Unit targetUnit = Groups.unit.getByID(target.get("unitId").asInt());
+                float tx = target.get("x").asFloat();
+                float ty = target.get("y").asFloat();
+                if (Float.isNaN(tx) || Float.isNaN(ty) || Float.isInfinite(tx) || Float.isInfinite(ty)) {
+                    mod.replyError(command, "out_of_bounds", "Target position is invalid");
+                    return;
+                }
+                targetPosition = new Vec2(ProbeMod.worldOf(tx), ProbeMod.worldOf(ty));
+            } else if (target.get("unitId") != null) {
+                targetUnit = mod.findUnit(target);
                 if (targetUnit == null || targetUnit.dead) {
                     mod.replyError(command, "target_not_found", "Target unit not found");
                     return;
                 }
-                commandAI.commandTarget(targetUnit);
-            } else if (target != null && target.get("buildingId") != null) {
-                Building targetBuilding = mod.findBuilding(target);
+            } else if (target.get("buildingId") != null) {
+                targetBuilding = mod.findBuilding(target);
                 if (targetBuilding == null || !targetBuilding.isValid()) {
                     mod.replyError(command, "target_not_found", "Target building not found");
                     return;
                 }
+            }
+        }
+
+        // Pass 2: apply validated commands.
+        Jval commanded = Jval.newArray();
+        for (int i = 0; i < validated.size(); i++) {
+            CommandAI commandAI = validated.get(i);
+            commandAI.command(unitCommand);
+            if (targetPosition != null) {
+                if (queue) {
+                    commandAI.commandQueue(targetPosition.cpy());
+                } else {
+                    commandAI.commandPosition(targetPosition.cpy());
+                }
+            } else if (targetUnit != null) {
+                commandAI.commandTarget(targetUnit);
+            } else if (targetBuilding != null) {
                 commandAI.commandTarget(targetBuilding);
             }
-            commanded.add(unit.id);
+            commanded.add(validatedIds.get(i));
         }
         mod.reply(command, Jval.newObject().put("commanded", commanded));
-        return;
     }
 
     void handleBoost(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         if (!mod.assistant.type.canBoost) {
             mod.replyError(command, "cannot_boost", "Assistant body type cannot boost");
             return;
@@ -216,10 +149,10 @@ final class UnitActions {
         mod.reply(command, Jval.newObject()
                 .put("enabled", enabled)
                 .put("canBoost", mod.assistant.type.canBoost));
-        return;
     }
 
     void handlePickupPayload(ProbeMod.Command command, Jval request, String op) {
+        if (!requireLiveAssistant(command)) return;
         if (!(mod.assistant instanceof Payloadc payloadc)) {
             mod.replyError(command, "not_payload_capable", "Assistant body has no payload controller");
             return;
@@ -240,10 +173,43 @@ final class UnitActions {
         boolean accepted;
         String kind;
         if (targetUnit != null) {
+            if (targetUnit.dead || !targetUnit.isValid()) {
+                mod.replyError(command, "target_not_found", "Payload unit is no longer valid");
+                return;
+            }
+            if (targetUnit.team != mod.assistant.team) {
+                mod.replyError(command, "wrong_team", "Payload unit is not on the assistant's team");
+                return;
+            }
+            if (!targetUnit.isAI() || !targetUnit.isGrounded()) {
+                mod.replyError(command, "cannot_pickup", "Target unit must be a grounded AI unit");
+                return;
+            }
+            if (!targetUnit.within(mod.assistant, mod.assistant.type.hitSize * 2f)) {
+                mod.replyError(command, "out_of_range", "Target unit is outside payload pickup range");
+                return;
+            }
             accepted = payloadc.canPickup(targetUnit);
             kind = "unit";
             if (accepted) payloadc.pickup(targetUnit);
         } else {
+            if (!targetBuilding.isValid() || targetBuilding.dead) {
+                mod.replyError(command, "target_not_found", "Payload building is no longer valid");
+                return;
+            }
+            if (targetBuilding.team != mod.assistant.team) {
+                mod.replyError(command, "wrong_team", "Payload building is not on the assistant's team");
+                return;
+            }
+            if (targetBuilding.block.buildVisibility == BuildVisibility.hidden) {
+                mod.replyError(command, "cannot_pickup", "Target building cannot be picked up");
+                return;
+            }
+            float maxDist = targetBuilding.block.size * 8f * 1.2f + 40f;
+            if (!mod.assistant.within(targetBuilding, maxDist)) {
+                mod.replyError(command, "out_of_range", "Target building is outside payload pickup range");
+                return;
+            }
             accepted = payloadc.canPickup(targetBuilding);
             kind = "building";
             if (accepted) payloadc.pickup(targetBuilding);
@@ -260,10 +226,10 @@ final class UnitActions {
                 .put("kind", kind)
                 .put("payloads", mod.payloadJson(mod.assistant))
                 .put("payloadUsed", payloadc.payloadUsed()));
-        return;
     }
 
     void handleDropPayload(ProbeMod.Command command, Jval request, String op) {
+        if (!requireLiveAssistant(command)) return;
         if (!(mod.assistant instanceof Payloadc payloadc)) {
             mod.replyError(command, "not_payload_capable", "Assistant body has no payload controller");
             return;
@@ -280,14 +246,10 @@ final class UnitActions {
         mod.reply(command, Jval.newObject()
                 .put("payloads", mod.payloadJson(mod.assistant))
                 .put("payloadUsed", payloadc.payloadUsed()));
-        return;
     }
 
     void handleSetStance(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         UnitStance stance = mod.findStance(request.getString("stance", ""));
         if (stance == null) {
             mod.replyError(command, "bad_request", "Unknown stance");
@@ -298,11 +260,17 @@ final class UnitActions {
             mod.replyError(command, "bad_request", "Missing unitIds");
             return;
         }
-        Jval changed = Jval.newArray();
+        List<CommandAI> validated = new ArrayList<>();
+        List<Integer> validatedIds = new ArrayList<>();
         for (Jval idValue : ids.asArray()) {
-            Unit unit = Groups.unit.getByID(idValue.asInt());
-            if (unit == null || unit.dead) {
-                mod.replyError(command, "unit_not_found", "Unit " + idValue.asInt() + " not found");
+            if (idValue == null || !idValue.isNumber()) {
+                mod.replyError(command, "bad_request", "unitIds must contain integers");
+                return;
+            }
+            int id = idValue.asInt();
+            Unit unit = mindustry.gen.Groups.unit.getByID(id);
+            if (unit == null || unit.dead || !mod.unitVisible(unit)) {
+                mod.replyError(command, "unit_not_found", "Unit " + id + " not found");
                 return;
             }
             if (unit.team != mod.assistant.team) {
@@ -313,11 +281,15 @@ final class UnitActions {
                 mod.replyError(command, "not_commandable", "Unit " + unit.id + " is not CommandAI");
                 return;
             }
-            commandAI.setStance(stance);
-            changed.add(unit.id);
+            validated.add(commandAI);
+            validatedIds.add(unit.id);
+        }
+        Jval changed = Jval.newArray();
+        for (int i = 0; i < validated.size(); i++) {
+            validated.get(i).setStance(stance);
+            changed.add(validatedIds.get(i));
         }
         mod.reply(command, Jval.newObject().put("units", changed).put("stance", stance.name));
-        return;
     }
 
     void handleStop(ProbeMod.Command command, Jval request, String op) {
@@ -326,6 +298,7 @@ final class UnitActions {
             mod.controller.attackEntity = null;
             mod.controller.attackPosition = null;
             mod.controller.followTarget = null;
+            mod.controller.repairTarget = null;
         }
         int cancelled = 0;
         for (ProbeMod.Op result : mod.ops.values()) {
@@ -339,18 +312,15 @@ final class UnitActions {
         if (mod.assistant != null) {
             mod.assistant.clearBuilding();
             mod.assistant.mineTile = null;
+            mod.assistant.controlWeapons(false);
             mod.assistant.isShooting = false;
         }
         mod.clearControlledBuildingTargets();
         mod.reply(command, Jval.newObject().put("stopped", true).put("cancelled", cancelled));
-        return;
     }
 
     void handlePossess(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         if (!Vars.state.rules.possessionAllowed) {
             mod.replyError(command, "possession_disabled", "Possession is disabled in the current rules");
             return;
@@ -383,36 +353,40 @@ final class UnitActions {
 
         Unit oldHome = mod.homeBody;
         mod.savedController = target.controller();
-        target.controller(mod.controller);
-        mod.controller.unit(target);
-        mod.controller.target = null;
-        mod.controller.attackEntity = null;
-        mod.controller.attackPosition = null;
-        mod.controller.followTarget = null;
+        ProbeMod.ProbeController freshController = new ProbeMod.ProbeController();
+        // Detach oldHome from any shared ProbeController before despawning so
+        // Unit.remove() -> controller.removed(oldHome) can never null out target.
+        if (oldHome != null) {
+            oldHome.controller(new ProbeMod.IdleController());
+        }
+        target.controller(freshController);
+        freshController.unit(target);
+        mod.controller = freshController;
         mod.assistant = target;
         mod.homeBody = null;
         mod.possessing = true;
-        if (oldHome != null) {
+        if (oldHome != null && oldHome.isAdded() && !oldHome.dead) {
             Call.unitDespawn(oldHome);
         }
         mod.reply(command, Jval.newObject()
                 .put("unitId", target.id)
                 .put("type", target.type.name)
                 .put("homeBodyRemoved", oldHome == null ? -1 : oldHome.id));
-        return;
     }
 
     void handleControlBuilding(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
+        if (!requireLiveAssistant(command)) return;
+        if (mod.controllingBuilding && (mod.controlledBuilding == null || !mod.controlledBuilding.isValid() || mod.controlledBuilding.dead)) {
+            mod.controlledBuilding = null;
+            mod.controllingBuilding = false;
+            mod.savedBuildingController = null;
         }
         if (mod.controllingBuilding) {
             mod.replyError(command, "already_controlling_building", "Assistant is already controlling a building");
             return;
         }
         Building building = mod.findBuilding(request);
-        if (building == null) {
+        if (building == null || !building.isValid() || building.dead) {
             mod.replyError(command, "building_not_found", "No target building");
             return;
         }
@@ -444,7 +418,6 @@ final class UnitActions {
                 .put("y", building.tileY())
                 .put("unitId", pseudo.id)
                 .put("unitType", pseudo.type == null ? "" : pseudo.type.name));
-        return;
     }
 
     void handleReleaseBuilding(ProbeMod.Command command, Jval request, String op) {
@@ -472,7 +445,6 @@ final class UnitActions {
         mod.reply(command, Jval.newObject()
                 .put("releasedBuildingId", building.id)
                 .put("block", building.block.name));
-        return;
     }
 
     void handleRelease(ProbeMod.Command command, Jval request, String op) {
@@ -500,7 +472,6 @@ final class UnitActions {
                 .put("releasedUnitId", target.id)
                 .put("homeUnitId", mod.assistant.id)
                 .put("homeType", mod.assistant.type.name));
-        return;
     }
 
     void handleRespawn(ProbeMod.Command command, Jval request, String op) {
@@ -548,7 +519,6 @@ final class UnitActions {
                 .put("type", mod.assistant.type.name)
                 .put("health", mod.assistant.health)
                 .put("coreId", requestedCore == null ? -1 : requestedCore.id));
-        return;
     }
 
     void handleCancel(ProbeMod.Command command, Jval request, String op) {
@@ -565,13 +535,23 @@ final class UnitActions {
                     if ("attack".equals(result.kind)) {
                         mod.controller.attackEntity = null;
                         mod.controller.attackPosition = null;
-                        if (mod.assistant != null) mod.assistant.isShooting = false;
+                        if (mod.assistant != null) {
+                            mod.assistant.controlWeapons(false);
+                            mod.assistant.isShooting = false;
+                        }
                     }
                     if ("follow".equals(result.kind)) mod.controller.followTarget = null;
+                    if ("repair".equals(result.kind)) {
+                        mod.controller.repairTarget = null;
+                        if (mod.assistant != null) {
+                            mod.assistant.controlWeapons(false);
+                            mod.assistant.isShooting = false;
+                        }
+                    }
                     if ("mine".equals(result.kind)) {
                         if (mod.assistant != null) mod.assistant.mineTile = null;
                     }
-                    if ("build".equals(result.kind) || "deconstruct".equals(result.kind) || "repair".equals(result.kind)) {
+                    if ("build".equals(result.kind) || "deconstruct".equals(result.kind)) {
                         if (mod.assistant != null) mod.assistant.clearBuilding();
                     }
                 }
@@ -581,6 +561,7 @@ final class UnitActions {
             if (mod.assistant != null) {
                 mod.assistant.clearBuilding();
                 mod.assistant.mineTile = null;
+                mod.assistant.controlWeapons(false);
                 mod.assistant.isShooting = false;
             }
             if (mod.controller != null) {
@@ -588,11 +569,11 @@ final class UnitActions {
                 mod.controller.attackEntity = null;
                 mod.controller.attackPosition = null;
                 mod.controller.followTarget = null;
+                mod.controller.repairTarget = null;
             }
             mod.clearControlledBuildingTargets();
         }
         mod.reply(command, Jval.newObject().put("cancelled", cancelled).put("opId", opId));
-        return;
     }
 
     void handleAttack(ProbeMod.Command command, Jval request, String op) {
@@ -600,10 +581,7 @@ final class UnitActions {
             mod.controlBuildingAttack(command, request);
             return;
         }
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         if (mod.assistant.type.weapons.isEmpty()) {
             mod.replyError(command, "cannot_attack", "Assistant body has no weapons");
             return;
@@ -614,7 +592,7 @@ final class UnitActions {
         Position position = null;
         Teamc entity = null;
         String kind = "";
-        if (target == null) {
+        if (target == null || !target.isObject()) {
             mod.replyError(command, "bad_request", "Missing target");
             return;
         }
@@ -645,10 +623,14 @@ final class UnitActions {
             entity = targetBuilding;
             kind = "building";
         } else if (target.get("x") != null && target.get("y") != null) {
+            if (!target.get("x").isNumber() || !target.get("y").isNumber()) {
+                mod.replyError(command, "bad_request", "Target x/y must be numeric");
+                return;
+            }
             float txTile = target.get("x").asFloat();
             float tyTile = target.get("y").asFloat();
-            float tx = mod.worldOf(txTile);
-            float ty = mod.worldOf(tyTile);
+            float tx = ProbeMod.worldOf(txTile);
+            float ty = ProbeMod.worldOf(tyTile);
             if (Float.isNaN(txTile) || Float.isNaN(tyTile) || Float.isInfinite(txTile) || Float.isInfinite(tyTile)
                     || !Vars.world.tiles.in(World.toTile(tx), World.toTile(ty))) {
                 mod.replyError(command, "out_of_bounds", "Target is outside the map");
@@ -660,8 +642,10 @@ final class UnitActions {
             mod.replyError(command, "bad_request", "Target must contain unitId, buildingId, or x/y");
             return;
         }
+        mod.supersedeOps("move", "attack", "follow", "repair");
         mod.controller.target = null;
         mod.controller.followTarget = null;
+        mod.controller.repairTarget = null;
         mod.controller.attackEntity = entity;
         mod.controller.attackPosition = new Vec2(position.getX(), position.getY());
         ProbeMod.Op result = mod.newOp("attack");
@@ -675,26 +659,27 @@ final class UnitActions {
                 .put("kind", kind)
                 .put("unitId", targetUnit == null ? -1 : targetUnit.id)
                 .put("buildingId", targetBuilding == null ? -1 : targetBuilding.id)
-                .put("x", mod.tileOf(position.getX()))
-                .put("y", mod.tileOf(position.getY()));
+                .put("x", ProbeMod.tileOf(position.getX()))
+                .put("y", ProbeMod.tileOf(position.getY()));
         mod.reply(command, result.toJson());
-        return;
     }
 
     void handleFollow(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         Unit targetUnit = mod.findUnit(request);
         if (targetUnit == null || targetUnit.dead) {
             mod.replyError(command, "unit_not_found", "Target unit not found");
             return;
         }
+        mod.supersedeOps("move", "attack", "follow", "repair");
+        mod.controller.target = null;
         mod.controller.attackEntity = null;
         mod.controller.attackPosition = null;
+        mod.controller.repairTarget = null;
+        mod.assistant.controlWeapons(false);
+        mod.assistant.isShooting = false;
         mod.controller.followTarget = targetUnit;
-        mod.controller.followDistance = mod.worldOf(request.getFloat("distance", 6f));
+        mod.controller.followDistance = ProbeMod.worldOf(request.getFloat("distance", 6f));
         ProbeMod.Op result = mod.newOp("follow");
         result.status = "running";
         int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
@@ -702,14 +687,10 @@ final class UnitActions {
         result.targetUnit = targetUnit;
         result.data = Jval.newObject().put("unitId", targetUnit.id);
         mod.reply(command, result.toJson());
-        return;
     }
 
     void handleMine(ProbeMod.Command command, Jval request, String op) {
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         int x = request.getInt("x", Integer.MIN_VALUE);
         int y = request.getInt("y", Integer.MIN_VALUE);
         Tile tile = Vars.world.tiles.in(x, y) ? Vars.world.tile(x, y) : null;
@@ -726,28 +707,55 @@ final class UnitActions {
             mod.replyError(command, "out_of_range", "Tile is outside mineRange");
             return;
         }
-        mod.controller.target = null;
-        mod.controller.attackEntity = null;
-        mod.controller.attackPosition = null;
-        mod.controller.followTarget = null;
-        mod.assistant.mineTile = tile;
-        mod.assistant.mineTimer = 0f;
-        ProbeMod.Op result = mod.newOp("mine");
-        result.status = "running";
-        result.mineStartAmount = mod.assistant.stack == null ? 0 : mod.assistant.stack.amount;
-        result.mineItem = drop;
-        result.mineTile = tile;
-        result.mineTargetAmount = Math.max(1, request.getInt("untilAmount", 1));
-        result.mineUntilFull = request.getBool("untilFull", false);
+        int targetAmount = Math.max(1, request.getInt("untilAmount", 1));
+        boolean untilFull = request.getBool("untilFull", false);
         Jval until = request.get("until");
-        if (until != null && until.isObject()) {
+        if (until != null && !until.isNull()) {
+            if (!until.isObject()) {
+                mod.replyError(command, "bad_request", "mine.until must be an object");
+                return;
+            }
             String untilItem = until.getString("item", "");
             if (!untilItem.isEmpty() && !untilItem.equals(drop.name)) {
                 mod.replyError(command, "bad_request", "mine.until.item does not match the tile's drop");
                 return;
             }
-            result.mineTargetAmount = Math.max(1, until.getInt("amount", 1));
+            targetAmount = Math.max(1, until.getInt("amount", 1));
         }
+        int startAmount = (mod.assistant.stack != null && mod.assistant.stack.item == drop)
+                ? mod.assistant.stack.amount : 0;
+        if (untilFull && mod.assistant.stack != null && mod.assistant.stack.item == drop
+                && mod.assistant.stack.amount >= mod.assistant.type.itemCapacity) {
+            ProbeMod.Op doneOp = mod.newOp("mine");
+            doneOp.status = "done";
+            doneOp.progress = 1f;
+            doneOp.data = Jval.newObject()
+                    .put("x", x)
+                    .put("y", y)
+                    .put("item", drop.name)
+                    .put("amount", 0)
+                    .put("until", "full")
+                    .put("alreadyFull", true);
+            mod.reply(command, doneOp.toJson());
+            return;
+        }
+        mod.supersedeOps("move", "attack", "follow", "mine", "repair");
+        mod.controller.target = null;
+        mod.controller.attackEntity = null;
+        mod.controller.attackPosition = null;
+        mod.controller.followTarget = null;
+        mod.controller.repairTarget = null;
+        mod.assistant.controlWeapons(false);
+        mod.assistant.isShooting = false;
+        mod.assistant.mineTile = tile;
+        mod.assistant.mineTimer = 0f;
+        ProbeMod.Op result = mod.newOp("mine");
+        result.status = "running";
+        result.mineStartAmount = startAmount;
+        result.mineItem = drop;
+        result.mineTile = tile;
+        result.mineTargetAmount = targetAmount;
+        result.mineUntilFull = untilFull;
         int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
         if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
         result.data = Jval.newObject()
@@ -757,28 +765,29 @@ final class UnitActions {
         if (result.mineUntilFull) result.data.put("until", "full");
         else result.data.put("until", result.mineTargetAmount);
         mod.reply(command, result.toJson());
-        return;
     }
 
     void handleMoveTo(ProbeMod.Command command, Jval request, String op) {
-        float xTile = request.getFloat("x", Float.NaN);
-        float yTile = request.getFloat("y", Float.NaN);
-        float arriveRadius = mod.worldOf(request.getFloat("arriveRadius", 1f));
+        if (request.get("x") == null || !request.get("x").isNumber()
+                || request.get("y") == null || !request.get("y").isNumber()) {
+            mod.replyError(command, "bad_request", "Missing numeric x/y");
+            return;
+        }
+        float xTile = request.get("x").asFloat();
+        float yTile = request.get("y").asFloat();
+        float arriveRadius = ProbeMod.worldOf(request.getFloat("arriveRadius", 1f));
         if (Float.isNaN(xTile) || Float.isNaN(yTile)) {
             mod.replyError(command, "bad_request", "Missing x/y");
             return;
         }
-        float x = mod.worldOf(xTile);
-        float y = mod.worldOf(yTile);
+        float x = ProbeMod.worldOf(xTile);
+        float y = ProbeMod.worldOf(yTile);
         if (Float.isInfinite(xTile) || Float.isInfinite(yTile) ||
                 !Vars.world.tiles.in(World.toTile(x), World.toTile(y))) {
             mod.replyError(command, "out_of_bounds", "Target is outside the map");
             return;
         }
-        if (mod.assistant == null) {
-            mod.replyError(command, "no_assistant", "Assistant is not spawned");
-            return;
-        }
+        if (!requireLiveAssistant(command)) return;
         if (!mod.assistant.type.flying) {
             Tile targetTile = Vars.world.tile(World.toTile(x), World.toTile(y));
             if (targetTile == null || targetTile.solid()) {
@@ -787,15 +796,22 @@ final class UnitActions {
             }
         }
 
+        mod.supersedeOps("move", "attack", "follow", "repair");
+        mod.controller.attackEntity = null;
+        mod.controller.attackPosition = null;
+        mod.controller.followTarget = null;
+        mod.controller.repairTarget = null;
+        mod.assistant.controlWeapons(false);
+        mod.assistant.isShooting = false;
+
         ProbeMod.Op result = mod.newOp("move");
         result.arriveRadius = arriveRadius;
+        result.moveTarget = new Vec2(x, y);
         result.startDistance = (float) Math.hypot(x - mod.assistant.x, y - mod.assistant.y);
         int timeoutTicks = Math.max(0, Math.min(1200, request.getInt("timeoutTicks", 0)));
         if (timeoutTicks > 0) result.timeoutTick = Vars.state.tick + timeoutTicks;
         result.status = "running";
         mod.controller.target = new Vec2(x, y);
         mod.reply(command, result.toJson());
-        return;
     }
-
 }
