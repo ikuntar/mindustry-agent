@@ -37,6 +37,31 @@ def _discovery() -> dict[str, Any]:
         return {}
 
 
+def _data_plane_connection() -> tuple[str, str | None]:
+    info = _discovery()
+    base = os.environ.get("MINDUSTRY_DATA_BASE") or info.get("dataBaseUrl")
+    token = os.environ.get("MINDUSTRY_DATA_TOKEN") or info.get("dataToken")
+    if not base:
+        raise RuntimeError("no data plane base URL; set MINDUSTRY_DATA_BASE or start probe")
+    return base, token
+
+
+def _parse_ndjson(payload: bytes) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in payload.decode("utf-8").splitlines() if line.strip()]
+
+
+def _count_nonzero(layer: Any) -> int:
+    if isinstance(layer, list):
+        return sum(1 for row in layer for value in row if value != 0)
+    return int((layer != 0).sum())
+
+
+def _count_solid_flags(layer: Any) -> int:
+    if isinstance(layer, list):
+        return sum(1 for row in layer for value in row if value & 1)
+    return int(((layer & 1) != 0).sum())
+
+
 @dataclass
 class DatasetRef:
     ref: str
@@ -65,9 +90,12 @@ class MapDataset:
             "height": self.height,
             "layers": list(self.layers),
         }
-        if np is not None:
-            result["non_air_tiles"] = int((self.layer("block_id") != 0).sum())
-            result["solid_tiles"] = int((self.layer("solid") != 0).sum())
+        if "block_id" in self.layers:
+            result["non_air_tiles"] = _count_nonzero(self.layers["block_id"])
+        if "solid" in self.layers:
+            result["solid_tiles"] = _count_nonzero(self.layers["solid"])
+        elif "flags" in self.layers:
+            result["solid_tiles"] = _count_solid_flags(self.layers["flags"])
         return result
 
 
@@ -115,16 +143,42 @@ def _request(base: str, token: str | None, path: str) -> bytes:
         raise RuntimeError(f"data plane HTTP {error.code}: {body}") from error
 
 
+_MAP_LAYERS: dict[bytes, tuple[str, ...]] = {
+    b"MND1": ("block_id", "team", "drop_id", "solid"),
+    b"MND2": ("floor_id", "overlay_id", "block_id", "team", "flags", "construction_target_id"),
+    b"MND3": (
+        "floor_id",
+        "overlay_id",
+        "block_id",
+        "team",
+        "rotation",
+        "flags",
+        "construction_target_id",
+    ),
+}
+
+
 def _decode_map(payload: bytes, manifest: dict[str, Any]) -> MapDataset:
-    if len(payload) < 16 or payload[:4] != b"MND1":
+    if len(payload) < 16:
+        raise RuntimeError("bad map snapshot header")
+    magic = payload[:4]
+    default_layers = _MAP_LAYERS.get(magic)
+    if default_layers is None:
         raise RuntimeError("bad map snapshot header")
     width, height, layer_count = struct.unpack_from("<iii", payload, 4)
+    if width < 0 or height < 0:
+        raise RuntimeError("bad map snapshot dimensions")
+    if layer_count != len(default_layers):
+        raise RuntimeError(
+            f"map snapshot layer count mismatch for {magic.decode('ascii')}: "
+            f"{layer_count} != {len(default_layers)}"
+        )
     expected = 16 + width * height * layer_count * 2
     if len(payload) != expected:
         raise RuntimeError(f"map snapshot length mismatch: {len(payload)} != {expected}")
     names = list(manifest.get("schema", {}).get("layers", []))
     if len(names) != layer_count:
-        names = ["block_id", "team", "drop_id", "solid"][:layer_count]
+        names = list(default_layers)
     if np is not None:
         raw = np.frombuffer(payload, dtype="<i2", count=width * height * layer_count, offset=16)
         layers = {name: raw[index * width * height : (index + 1) * width * height].reshape(height, width)
@@ -148,25 +202,25 @@ def _decode_map(payload: bytes, manifest: dict[str, Any]) -> MapDataset:
     )
 
 
-def open_dataset(ref: str):
+def open_dataset(ref: str, format: str | None = None, refresh: bool = False):
     """Open a map or event snapshot described by a DatasetRef."""
     kind, remainder = _parse_ref(ref)
-    info = _discovery()
-    base = os.environ.get("MINDUSTRY_DATA_BASE") or info.get("dataBaseUrl")
-    token = os.environ.get("MINDUSTRY_DATA_TOKEN") or info.get("dataToken")
-    if not base:
-        raise RuntimeError("no data plane base URL; set MINDUSTRY_DATA_BASE or start probe")
+    base, token = _data_plane_connection()
     revision = _revision_id(remainder)
 
     if kind == "map":
-        manifest_bytes = _request(base, token, f"/manifest/{revision}")
+        fmt = format if format is not None else "raw-v3"
+        query = f"?format={fmt}"
+        if refresh:
+            query += "&refresh=1"
+        manifest_bytes = _request(base, token, f"/manifest/{revision}{query}")
         manifest = json.loads(manifest_bytes.decode("utf-8"))
         actual_revision = manifest.get("revision", revision)
-        payload = _request(base, token, f"/map/{actual_revision}")
+        payload = _request(base, token, f"/map/{actual_revision}{query}")
         return _decode_map(payload, manifest)
 
     payload = _request(base, token, f"/events/{revision}")
-    events = [json.loads(line) for line in payload.decode("utf-8").splitlines() if line.strip()]
+    events = _parse_ndjson(payload)
     actual_revision = max((int(event.get("id", 0)) for event in events), default=0)
     return EventDataset(
         DatasetRef(ref=ref, kind="events", revision=actual_revision, manifest={}),
@@ -174,4 +228,28 @@ def open_dataset(ref: str):
     )
 
 
-__all__ = ["DatasetRef", "MapDataset", "EventDataset", "open_dataset"]
+def open_buildings(revision: str = "latest") -> list[dict[str, Any]]:
+    base, token = _data_plane_connection()
+    return _parse_ndjson(_request(base, token, f"/buildings/{revision}"))
+
+
+def open_units(revision: str = "latest") -> list[dict[str, Any]]:
+    base, token = _data_plane_connection()
+    return _parse_ndjson(_request(base, token, f"/units/{revision}"))
+
+
+def open_content() -> dict[str, Any]:
+    base, token = _data_plane_connection()
+    payload = _request(base, token, "/content")
+    return json.loads(payload.decode("utf-8"))
+
+
+__all__ = [
+    "DatasetRef",
+    "MapDataset",
+    "EventDataset",
+    "open_dataset",
+    "open_buildings",
+    "open_units",
+    "open_content",
+]
